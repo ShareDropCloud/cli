@@ -166,9 +166,9 @@ export async function ensureFolderPath(
 async function connect(
   globalOpts: GlobalOpts,
 ): Promise<{ client: SharedropApiClient; baseUrl: string; token: string }> {
-  const auth = await resolveAuth(globalOpts.token);
+  const auth = await resolveAuth(globalOpts.token, globalOpts.url);
   requireAuth(auth);
-  const baseUrl = resolveBaseUrl(globalOpts.url);
+  const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
   return {
     client: new SharedropApiClient({ apiKey: auth.token, baseUrl }),
     baseUrl,

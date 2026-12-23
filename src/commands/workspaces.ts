@@ -28,10 +28,10 @@ export async function workspacesCommand(
   globalOpts: { url?: string; token?: string } = {},
 ): Promise<void> {
   try {
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
 
     const { workspaces } = await client.listWorkspaces();
@@ -58,7 +58,7 @@ export async function workspacesUseCommand(
         400,
       );
     }
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const host = hostOf(baseUrl);
 
     let workspace = null;
@@ -66,7 +66,7 @@ export async function workspacesUseCommand(
     if (opts.clear) {
       cleared = clearSavedWorkspace(baseUrl);
     } else {
-      const auth = await resolveAuth(globalOpts.token);
+      const auth = await resolveAuth(globalOpts.token, globalOpts.url);
       requireAuth(auth);
       if (isWorkspaceKey(auth.token)) {
         throw new SharedropApiError(

@@ -16,10 +16,10 @@ export async function versionsCommand(
   globalOpts: { url?: string; token?: string } = {},
 ): Promise<void> {
   try {
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
 
     const versions = await client.listVersions(normalizePageRef(id));

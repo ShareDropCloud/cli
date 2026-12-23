@@ -24,7 +24,8 @@ export async function loginCommand(
       process.exit(EXIT_CODES.AUTH_REQUIRED);
     }
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    // #460: a folder's .env never picks the server a login is saved for.
+    const baseUrl = resolveBaseUrl(globalOpts.url, { dotenv: false });
     const spinner = ora(`Opening browser to sign in at ${baseUrl}...`).start();
 
     try {

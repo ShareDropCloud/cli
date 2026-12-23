@@ -27,6 +27,12 @@ export interface OAuthCreds {
   token_endpoint: string;
   client_id: string;
   issuer: string;
+  /**
+   * #460: origin of the Sharedrop server this login was issued by. The CLI
+   * never sends the credential anywhere else. Absent on logins saved before
+   * #460, which came from the production default.
+   */
+  server?: string;
 }
 
 interface AuthServerMetadata {
@@ -86,7 +92,13 @@ interface TokenResponse {
 
 function credsFromTokenResponse(
   tok: TokenResponse,
-  ctx: { token_endpoint: string; client_id: string; issuer: string; prevRefresh?: string },
+  ctx: {
+    token_endpoint: string;
+    client_id: string;
+    issuer: string;
+    server?: string;
+    prevRefresh?: string;
+  },
 ): OAuthCreds {
   if (!tok.access_token) {
     throw new Error(tok.error_description || tok.error || "Token endpoint returned no access_token.");
@@ -100,6 +112,7 @@ function credsFromTokenResponse(
     token_endpoint: ctx.token_endpoint,
     client_id: ctx.client_id,
     issuer: ctx.issuer,
+    ...(ctx.server ? { server: ctx.server } : {}),
   };
 }
 
@@ -173,6 +186,7 @@ export async function oauthLogin(baseUrl: string): Promise<OAuthCreds> {
             token_endpoint: meta.token_endpoint,
             client_id: clientId,
             issuer: meta.issuer,
+            server: new URL(baseUrl).origin,
           });
           done(
             "<h1>Logged in!</h1><p>You can close this tab and return to your terminal.</p>",
@@ -246,6 +260,7 @@ export async function refreshOAuth(creds: OAuthCreds): Promise<OAuthCreds | null
       token_endpoint: creds.token_endpoint,
       client_id: creds.client_id,
       issuer: creds.issuer,
+      server: creds.server,
       prevRefresh: creds.refresh_token,
     });
   } catch {

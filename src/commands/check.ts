@@ -107,10 +107,10 @@ export async function checkCommand(
   let result: CheckResult;
   let ws: WorkspaceChoice | undefined;
   try {
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     const bundle = path !== "-" && isDirectory(path);
     if (bundle && opts.slides) {

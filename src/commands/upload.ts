@@ -866,10 +866,10 @@ export async function uploadCommand(
 ): Promise<void> {
   let ws: WorkspaceChoice | undefined;
   try {
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     // #409: a re-upload (--page-id) or a claim (--to) keeps its target's own
     // workspace, which the server derives, so only an explicit --workspace is

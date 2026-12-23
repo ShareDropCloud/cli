@@ -19,12 +19,12 @@ export async function trashEmptyCommand(
   opts: { workspace?: string; personal?: boolean; json?: boolean },
   globalOpts: GlobalOpts = {},
 ): Promise<void> {
-  const auth = await resolveAuth(globalOpts.token);
-  requireAuth(auth);
-
   let ws: WorkspaceChoice | undefined;
   try {
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
+    requireAuth(auth);
+
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     ws = resolveWorkspace(opts, baseUrl, auth.token);
     const result = await client.emptyTrash(ws.workspace);
@@ -41,12 +41,12 @@ export async function trashListCommand(
   opts: { workspace?: string; personal?: boolean; json?: boolean },
   globalOpts: GlobalOpts = {},
 ): Promise<void> {
-  const auth = await resolveAuth(globalOpts.token);
-  requireAuth(auth);
-
   let ws: WorkspaceChoice | undefined;
   try {
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
+    requireAuth(auth);
+
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     ws = resolveWorkspace(opts, baseUrl, auth.token);
     const { items } = await client.listTrash(ws.workspace);

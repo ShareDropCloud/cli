@@ -45,8 +45,8 @@ const program = new Command()
   // program-wide --version would swallow `download <id> --version <n>`. The
   // program keeps -V, and a --version before any command is handled below.
   .version(__CLI_VERSION__, "-V", "output the version number (or --version)")
-  .option("--url <url>", "Target base URL; overrides SHAREDROP_URL, .env, and saved config")
-  .option("--token <token>", "API token; overrides SHAREDROP_TOKEN, .env, and saved login");
+  .option("--url <url>", "Target base URL; overrides SHAREDROP_URL and .env (a saved login only works with its own server)")
+  .option("--token <token>", "API token; overrides SHAREDROP_TOKEN, saved login, and .env (a .env URL is then ignored)");
 
 program
   .command("upload <path>")
@@ -354,7 +354,7 @@ program
 program.addHelpText(
   "after",
   "\nTargeting & auth (precedence, first match wins):\n" +
-    "  --url / --token flags > SHAREDROP_URL / SHAREDROP_TOKEN env > .env file > saved login.\n" +
+    "  --url / --token flags > SHAREDROP_URL / SHAREDROP_TOKEN env > saved login (its own server only) > .env file.\n" +
     "  Default login is a Clerk browser sign-in; --token / SHAREDROP_TOKEN take an sd_ API key.\n" +
     "  Defaults to https://sharedrop.cloud. Use --url or SHAREDROP_URL to target a different instance.\n" +
     "\nWorkspace (commands that take --workspace, first match wins):\n" +

@@ -64,8 +64,7 @@ export SHAREDROP_TOKEN=sd_...
 sharedrop upload report.html
 ```
 
-**Precedence (first match wins):** `--url`/`--token` flags → `SHAREDROP_URL`/`SHAREDROP_TOKEN`
-env vars → a `.env` file in the current directory → saved browser login.
+**Precedence (first match wins):** `--url`/`--token` flags → `SHAREDROP_URL`/`SHAREDROP_TOKEN` env vars → saved browser login (only ever sent to the server it was saved for) → a `SHAREDROP_TOKEN` in a `.env` file in the current directory.
 
 Stored credentials live per-OS: macOS `~/Library/Preferences/sharedrop-nodejs/`,
 Linux `~/.config/sharedrop-nodejs/`, Windows `%APPDATA%\sharedrop-nodejs\`.
@@ -406,6 +405,10 @@ sharedrop login                                  # sign in to sharedrop.cloud
 sharedrop login --url https://staging.example    # sign in to a different instance (persisted)
 ```
 
+A saved login is only sent to the server it was issued by. A command aimed at another server
+(`--url` or `SHAREDROP_URL`) stops with exit code `2` and asks you to run
+`sharedrop login --url <server>`.
+
 ## JSON output & scripting
 
 Every command accepts `--json`, and emits JSON automatically when stdout is not a TTY:
@@ -448,7 +451,8 @@ Full setup guide: https://sharedrop.cloud/docs/custom-domains
 | `SHAREDROP_TOKEN` | API key (`sd_...`) for non-interactive auth |
 | `SHAREDROP_URL` | Override the API base URL (default `https://sharedrop.cloud`) |
 
-Both can also live in a `.env` file in the working directory.
+Both can also live in a `.env` file in the working directory. The `.env` URL is used only with
+the `.env` token: with `--token`, a `SHAREDROP_TOKEN` variable or a saved login it is ignored.
 
 ## Errors you may see
 

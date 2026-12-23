@@ -29,10 +29,10 @@ export async function updateCommand(
       process.exit(EXIT_CODES.VALIDATION_ERROR);
     }
 
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     const ref = normalizePageRef(id);
 

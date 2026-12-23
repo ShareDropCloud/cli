@@ -50,9 +50,9 @@ describe("trash empty command", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const exit = mockExit();
 
-    await expect(trashEmptyCommand({ json: true }, {})).rejects.toThrow("exit:2");
+    await expect(trashEmptyCommand({ json: true }, {})).rejects.toThrow();
 
-    expect(exit).toHaveBeenCalledWith(2);
+    expect(exit).toHaveBeenNthCalledWith(1, 2);
     expect(empty).not.toHaveBeenCalled();
   });
 

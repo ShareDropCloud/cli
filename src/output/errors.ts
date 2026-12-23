@@ -116,9 +116,14 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
   if (error instanceof SharedropApiError) {
     // #383: TOKEN_EXPIRED is the single-use upload token (5 minute window), not
     // the API token, so it is not an auth failure: running the command again
-    // signs a fresh one. Exit 1 instead of the 401 mapping.
+    // signs a fresh one. Exit 1 instead of the 401 mapping. #460: AUTH_REQUIRED
+    // (a saved login for another server) exits 2 like "not signed in".
     const exitCode =
-      error.code === "TOKEN_EXPIRED" ? EXIT_CODES.ERROR : statusToExitCode(error.status);
+      error.code === "TOKEN_EXPIRED"
+        ? EXIT_CODES.ERROR
+        : error.code === "AUTH_REQUIRED"
+          ? EXIT_CODES.AUTH_REQUIRED
+          : statusToExitCode(error.status);
     const retryAfterSeconds =
       error.response?.retryAfterMs !== undefined
         ? Math.ceil(error.response.retryAfterMs / 1000)

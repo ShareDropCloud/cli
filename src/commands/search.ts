@@ -17,10 +17,10 @@ export async function searchCommand(
 ): Promise<void> {
   let ws: WorkspaceChoice | undefined;
   try {
-    const auth = await resolveAuth(globalOpts.token);
+    const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url);
+    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
     ws = resolveWorkspace(opts, baseUrl, auth.token);
 
