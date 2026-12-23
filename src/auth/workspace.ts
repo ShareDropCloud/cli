@@ -1,16 +1,15 @@
 // #409: the default workspace. Commands that take --workspace resolve it in
 // this order: --workspace, then --personal (no workspace), then
-// SHAREDROP_WORKSPACE (env, then .env), then the default saved for this server
-// by `sharedrop workspaces use`, then the personal space.
+// SHAREDROP_WORKSPACE from the real environment, then the default saved for
+// this server by `sharedrop workspaces use`, then the personal space. #471: a
+// `.env` file in the current folder never picks the workspace.
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { SharedropApiError } from "../client/api-client.js";
 import type { Workspace } from "../client/types.js";
 import { shouldOutputJson } from "../output/format.js";
 import { getSavedWorkspace } from "./store.js";
 
-export type DefaultSource = "env" | "dotenv" | "saved";
+export type DefaultSource = "env" | "saved";
 
 export interface DefaultWorkspace {
   /** What is sent as the workspace: an id or an address. */
@@ -23,14 +22,6 @@ export function getDefaultWorkspace(baseUrl: string): DefaultWorkspace | null {
   const env = process.env.SHAREDROP_WORKSPACE?.trim();
   if (env) return { value: env, source: "env" };
 
-  try {
-    const envFile = readFileSync(resolve(process.cwd(), ".env"), "utf-8");
-    const value = envFile.match(/^SHAREDROP_WORKSPACE=(.+)$/m)?.[1]?.trim();
-    if (value) return { value, source: "dotenv" };
-  } catch {
-    /* no .env file */
-  }
-
   const saved = getSavedWorkspace(baseUrl);
   return saved ? { value: saved.id, source: "saved" } : null;
 }
@@ -42,7 +33,6 @@ export function isWorkspaceKey(token: string): boolean {
 
 export function defaultSourceLabel(source: DefaultSource): string {
   if (source === "env") return "SHAREDROP_WORKSPACE";
-  if (source === "dotenv") return "SHAREDROP_WORKSPACE in .env";
   return "`sharedrop workspaces use`";
 }
 
@@ -98,7 +88,7 @@ export function staleDefaultHint(err: unknown, choice?: WorkspaceChoice): string
   if (choice.source === "saved") {
     return "Your saved default workspace is not one you belong to. Run `sharedrop workspaces use --clear` or pass --personal.";
   }
-  if (choice.source === "env" || choice.source === "dotenv") {
+  if (choice.source === "env") {
     return `Your default workspace (set by ${defaultSourceLabel(choice.source)}) is not one you belong to. Unset it, run \`sharedrop workspaces use --clear\` if one is saved, or pass --personal.`;
   }
   return undefined;

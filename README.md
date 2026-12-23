@@ -218,7 +218,7 @@ sharedrop workspaces use --clear           # remove the default
 ```
 
 Commands that take `--workspace` pick the workspace in this order: `--workspace`, then
-`--personal`, then `SHAREDROP_WORKSPACE` (environment, then `.env`), then the default saved
+`--personal`, then the `SHAREDROP_WORKSPACE` environment variable, then the default saved
 with `workspaces use`, then your personal space. `--workspace` with `--personal` exits 6.
 The saved default is per server URL, so a staging default never applies to production.
 Other commands (`get`, `update`, `delete`, `share`, `link`, `fetch`, `download`, `move`,

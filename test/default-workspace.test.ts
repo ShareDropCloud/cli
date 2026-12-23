@@ -165,14 +165,23 @@ describe("precedence on upload", () => {
     expect(finalizeBody(calls)?.workspace_id).toBe(ASCEND.id);
   });
 
-  it(".env SHAREDROP_WORKSPACE beats the saved default", async () => {
+  // #471 V15: a folder's .env never picks the workspace.
+  it("a .env SHAREDROP_WORKSPACE is ignored: the saved default is sent", async () => {
     saveWorkspace(STAGING, { id: ASCEND.id, slug: ASCEND.slug });
     useDotenv("SHAREDROP_TOKEN=sd_x\nSHAREDROP_WORKSPACE=client-reports\n");
     const calls = await upload();
-    expect(signBody(calls)?.workspace).toBe("client-reports");
+    expect(signBody(calls)?.workspace).toBe(ASCEND.id);
+    expect(finalizeBody(calls)?.workspace_id).toBe(ASCEND.id);
   });
 
-  it("the SHAREDROP_WORKSPACE env var beats .env and the saved default", async () => {
+  it("a .env SHAREDROP_WORKSPACE alone sends no workspace", async () => {
+    useDotenv("SHAREDROP_WORKSPACE=client-reports\n");
+    const calls = await upload();
+    expect(signBody(calls)?.workspace).toBeUndefined();
+    expect(finalizeBody(calls)?.workspace_id).toBeUndefined();
+  });
+
+  it("the SHAREDROP_WORKSPACE env var beats the saved default, with a .env present", async () => {
     saveWorkspace(STAGING, { id: ASCEND.id, slug: ASCEND.slug });
     useDotenv("SHAREDROP_WORKSPACE=client-reports\n");
     process.env.SHAREDROP_WORKSPACE = "partner-briefs";
@@ -483,14 +492,17 @@ describe("whoami and workspaces show the active default", () => {
     });
   });
 
-  it("whoami flags a .env default the caller does not belong to", async () => {
-    useDotenv("SHAREDROP_WORKSPACE=gone\n");
+  it("whoami flags an env default the caller does not belong to, and ignores a .env", async () => {
+    useDotenv("SHAREDROP_WORKSPACE=from-dotenv\n");
+    process.env.SHAREDROP_WORKSPACE = "gone";
     stub({ "GET /api/v1/me": () => jsonResponse(200, { data: ME_PERSONAL }) });
     restoreTTY = forceTTY();
     await whoamiCommand({}, {});
     expect(printed()).toContain(
-      "  Default workspace: gone, set by SHAREDROP_WORKSPACE in .env. You are not a member of it",
+      "  Default workspace: gone, set by SHAREDROP_WORKSPACE. You are not a member of it",
     );
+    expect(printed()).not.toContain(".env");
+    expect(printed()).not.toContain("from-dotenv");
   });
 
   it("whoami JSON has default_workspace null with no default, and with an sdw_ key", async () => {
@@ -654,18 +666,17 @@ describe("workspaces use --json overridden_by", () => {
     expect(JSON.parse(printed()).data.overridden_by).toBe("env");
   });
 
-  it("is dotenv when .env sets it, also on --clear", async () => {
+  it("is absent when only a .env sets it (#471), also on --clear", async () => {
     useDotenv("SHAREDROP_WORKSPACE=partner-briefs\n");
     stub(listRoute);
     await workspacesUseCommand("ascend", { json: true }, {});
-    expect(JSON.parse(printed()).data.overridden_by).toBe("dotenv");
+    expect(JSON.parse(printed()).data).not.toHaveProperty("overridden_by");
 
     stdout.mockClear();
     await workspacesUseCommand(undefined, { clear: true, json: true }, {});
     expect(JSON.parse(printed()).data).toEqual({
       default_workspace: null,
       cleared: true,
-      overridden_by: "dotenv",
     });
   });
 

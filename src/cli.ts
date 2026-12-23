@@ -358,7 +358,7 @@ program.addHelpText(
     "  Default login is a Clerk browser sign-in; --token / SHAREDROP_TOKEN take an sd_ API key.\n" +
     "  Defaults to https://sharedrop.cloud. Use --url or SHAREDROP_URL to target a different instance.\n" +
     "\nWorkspace (commands that take --workspace, first match wins):\n" +
-    "  --workspace > --personal > SHAREDROP_WORKSPACE env > .env file > `sharedrop workspaces use` default > personal space.\n" +
+    "  --workspace > --personal > SHAREDROP_WORKSPACE env > `sharedrop workspaces use` default > personal space.\n" +
     "  The saved default is per server URL. An sdw_ key always uses its own workspace.\n" +
     "\nsharedrop turns agent or human output into a shareable URL in one step.\n" +
     "Run 'sharedrop about' for why it's built for sharing with humans and machines.\n" +

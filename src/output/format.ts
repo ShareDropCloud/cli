@@ -362,8 +362,8 @@ export function formatWorkspaceUse(
     workspace: Workspace | null;
     cleared?: boolean;
     host: string;
-    /** SHAREDROP_WORKSPACE (env or .env) takes precedence over the saved default. */
-    overriddenBy?: "env" | "dotenv";
+    /** The SHAREDROP_WORKSPACE env var takes precedence over the saved default. */
+    overriddenBy?: "env";
   },
   opts: FormatOptions,
 ): string {
