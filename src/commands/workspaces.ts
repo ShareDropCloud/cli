@@ -31,7 +31,7 @@ export async function workspacesCommand(
     const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+    const baseUrl = resolveBaseUrl(globalOpts.url);
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
 
     const { workspaces } = await client.listWorkspaces();
@@ -58,7 +58,7 @@ export async function workspacesUseCommand(
         400,
       );
     }
-    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+    const baseUrl = resolveBaseUrl(globalOpts.url);
     const host = hostOf(baseUrl);
 
     let workspace = null;

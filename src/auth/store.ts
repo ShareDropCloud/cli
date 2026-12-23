@@ -1,8 +1,13 @@
+import { chmodSync } from "node:fs";
 import Conf from "conf";
 import type { OAuthCreds } from "./oauth.js";
 
+// #472 W17: the file holds a refresh token, so only its owner may read it.
+const OWNER_ONLY = 0o600;
+
 const config = new Conf({
   projectName: "sharedrop",
+  configFileMode: OWNER_ONLY,
   schema: {
     // Legacy single token (sd_ API key) from the pre-OAuth browser login. Still
     // read for back-compat; new logins populate `oauth` instead.
@@ -15,6 +20,13 @@ const config = new Conf({
     workspaceDefaults: { type: "object" },
   },
 });
+
+try {
+  // Tighten a file saved by an older version.
+  chmodSync(config.path, OWNER_ONLY);
+} catch {
+  /* no file yet, or not ours to change */
+}
 
 export function getStoredToken(): string | undefined {
   return config.get("token") as string | undefined;

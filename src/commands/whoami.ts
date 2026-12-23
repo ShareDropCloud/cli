@@ -17,7 +17,7 @@ export async function whoamiCommand(
     const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+    const baseUrl = resolveBaseUrl(globalOpts.url);
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
 
     const me = await client.getMe();

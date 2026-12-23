@@ -23,7 +23,7 @@ async function connect(
 ): Promise<{ client: SharedropApiClient; baseUrl: string; token: string }> {
   const auth = await resolveAuth(globalOpts.token, globalOpts.url);
   requireAuth(auth);
-  const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+  const baseUrl = resolveBaseUrl(globalOpts.url);
   return {
     client: new SharedropApiClient({ apiKey: auth.token, baseUrl }),
     baseUrl,

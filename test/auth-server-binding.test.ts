@@ -133,12 +133,32 @@ describe("#460 S5: a saved login stays with its own server", () => {
     expect(calls).toEqual(expected);
   });
 
-  it("a .env holding both URL and token still works on its own, with no saved login", async () => {
+  // #472 W19: a folder's .env never signs anyone in or picks the server.
+  it("logged out in a folder whose .env holds both, nothing is sent and the .env is named", async () => {
     useDotenv("SHAREDROP_URL=https://dotenv.example\nSHAREDROP_TOKEN=dotenv_marker\n");
 
-    await runForExit(() => whoamiCommand({}, {}));
+    const code = await runForExit(() => whoamiCommand({}, {}));
 
-    expect(calls).toEqual([{ url: "https://dotenv.example/api/v1/me", auth: "Bearer dotenv_marker" }]);
+    expect(calls).toEqual([]);
+    expect(code).toBe(EXIT_CODES.AUTH_REQUIRED);
+    const err = printedErr();
+    expect(err).toContain(".env");
+    expect(err).toContain("SHAREDROP_TOKEN and SHAREDROP_URL");
+    expect(err).toContain("sharedrop login");
+    expect(err).not.toContain("dotenv_marker");
+  });
+
+  it("logged out, only the .env names that are there are mentioned, and none without one", async () => {
+    useDotenv("OTHER=1\nSHAREDROP_TOKEN=dotenv_marker\n");
+    await runForExit(() => whoamiCommand({}, {}));
+    expect(printedErr()).toContain("SHAREDROP_TOKEN in this folder's .env");
+    expect(printedErr()).not.toContain("SHAREDROP_URL");
+
+    stderr.mockClear();
+    useDotenv("OTHER=1\n");
+    expect(await runForExit(() => whoamiCommand({}, {}))).toBe(EXIT_CODES.AUTH_REQUIRED);
+    expect(printedErr()).not.toContain(".env");
+    expect(calls).toEqual([]);
   });
 
   it("refuses a saved login from server A when --url names server B", async () => {

@@ -158,7 +158,7 @@ describe("#418 sharedrop download --version", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://app.example.com/api/v1/pages/abc234/versions/2/download");
     expect(calls[0].auth).toBe("Bearer sd_test");
-    expect(createWriteStream).toHaveBeenCalledWith("abc234-v2.pdf");
+    expect(createWriteStream).toHaveBeenCalledWith("abc234-v2.pdf", { flags: "wx" });
     expect(Buffer.concat(chunks).toString()).toBe("%PDF-1.7 body");
     expect(chunks.length).toBeGreaterThan(1);
     for (const spy of buffered) expect(spy).not.toHaveBeenCalled();
@@ -232,7 +232,7 @@ describe("#418 sharedrop download --version", () => {
     vi.mocked(createWriteStream).mockReturnValue(sink as never);
     vi.spyOn(console, "log").mockImplementation(() => {});
     await downloadCommand("abc234", { version: "2" }, {});
-    expect(createWriteStream).toHaveBeenCalledWith("passwd");
+    expect(createWriteStream).toHaveBeenCalledWith("passwd", { flags: "wx" });
   });
 
   it("refuses a malformed --version before any request, and maps a 404 to exit 5", async () => {

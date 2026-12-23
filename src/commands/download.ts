@@ -1,4 +1,4 @@
-import { writeFileSync, createWriteStream, statSync } from "node:fs";
+import { writeFileSync, createWriteStream, rmSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { SharedropApiClient, SharedropApiError } from "../client/api-client.js";
@@ -23,7 +23,8 @@ import { shouldOutputJson } from "../output/format.js";
  *   - --output <path>      → write to that path
  *   - (default)            → archive: the page title when it is filename-like,
  *                            else the bare ref (NO .zip); every other kind:
- *                            "<ref>.zip"
+ *                            "<ref>.zip". Never written over a file or link
+ *                            that is already there (#472 W16).
  *
  * The getPage round-trip also powers the archive filename default: the page title
  * (e.g. "backup.tar.gz") is used when it looks like a filename, else the ref.
@@ -33,9 +34,9 @@ import { shouldOutputJson } from "../output/format.js";
  * (default name from the server's Content-Disposition, e.g. "abc234-v2.pdf").
  */
 
-/** True when a title is safe to use as a bare filename (no path parts, has an ext). */
+/** True when a title is safe to use as a bare filename (no path parts, not hidden, has an ext). */
 function isFilenameLike(title: string): boolean {
-  if (title === "." || title === "..") return false;
+  if (title.startsWith(".")) return false;
   if (title.includes("/") || title.includes("\\")) return false;
   return /^[^\s][^/\\]*\.[A-Za-z0-9]{1,10}$/.test(title);
 }
@@ -47,8 +48,39 @@ function dispositionFilename(header: string | null): string | null {
   return base && base !== "." && base !== ".." ? base : null;
 }
 
+/** #472 W16: the error for a name we picked that is already taken; else `err` as it is. */
+function nameTakenError(err: unknown, path: string): unknown {
+  if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") return err;
+  return new SharedropApiError(
+    "VALIDATION_ERROR",
+    `${path} already exists here and was left as it is. Use -o <path> to choose where to save the download.`,
+    400,
+  );
+}
+
+/**
+ * Stream a body to a file. A name we picked (from the page's title or slug) is
+ * only ever created: the "wx" flag refuses an existing file or link (#472 W16).
+ */
+async function saveStream(body: Readable, path: string, picked: boolean): Promise<void> {
+  if (!picked) {
+    await pipeline(body, createWriteStream(path));
+    return;
+  }
+  const file = createWriteStream(path, { flags: "wx" });
+  let created = false;
+  file.once("open", () => (created = true));
+  try {
+    await pipeline(body, file);
+  } catch (err) {
+    // A part-written file would block the next try.
+    if (created) rmSync(path, { force: true });
+    throw nameTakenError(err, path);
+  }
+}
+
 /** Write a streamed body to stdout ("-") or a file, never buffering it whole. */
-async function writeStream(res: Response, output: string | null): Promise<string | null> {
+async function writeStream(res: Response, output: string | null, picked = false): Promise<string | null> {
   const body = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream);
   if (output === null) {
     // Write chunks by hand rather than pipeline(): pipeline would call end()
@@ -56,7 +88,7 @@ async function writeStream(res: Response, output: string | null): Promise<string
     for await (const chunk of body) process.stdout.write(chunk as Buffer);
     return null;
   }
-  await pipeline(body, createWriteStream(output));
+  await saveStream(body, output, picked);
   return output;
 }
 
@@ -69,7 +101,7 @@ export async function downloadCommand(
     const auth = await resolveAuth(globalOpts.token, globalOpts.url);
     requireAuth(auth);
 
-    const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+    const baseUrl = resolveBaseUrl(globalOpts.url);
     const client = new SharedropApiClient({ apiKey: auth.token, baseUrl });
 
     const ref = normalizePageRef(id);
@@ -91,7 +123,7 @@ export async function downloadCommand(
       }
       const filename = dispositionFilename(res.headers.get("content-disposition"));
       const path = opts.output ?? filename ?? `${ref}-v${opts.version}`;
-      await writeStream(res, path);
+      await writeStream(res, path, opts.output === undefined);
       const size = statSync(path).size;
       // #416 hardening: --json or a non-terminal stdout gets a JSON object.
       if (shouldOutputJson(opts)) {
@@ -125,7 +157,7 @@ export async function downloadCommand(
       const path =
         opts.output ??
         (page.title && isFilenameLike(page.title) ? page.title : ref);
-      await pipeline(body, createWriteStream(path));
+      await saveStream(body, path, opts.output === undefined);
       console.log(`Downloaded ${ref} → ${path} (${statSync(path).size} bytes)`);
       return;
     }
@@ -138,7 +170,15 @@ export async function downloadCommand(
     }
 
     const path = opts.output ?? `${ref}.zip`;
-    writeFileSync(path, buf);
+    if (opts.output !== undefined) {
+      writeFileSync(path, buf);
+    } else {
+      try {
+        writeFileSync(path, buf, { flag: "wx" });
+      } catch (err) {
+        throw nameTakenError(err, path);
+      }
+    }
     console.log(`Downloaded ${ref} → ${path} (${buf.length} bytes)`);
   } catch (err) {
     handleError(err, opts);

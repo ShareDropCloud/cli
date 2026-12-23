@@ -8,7 +8,7 @@ export const DEFAULT_BASE_URL = "https://sharedrop.cloud";
 
 export interface AuthResult {
   token: string;
-  source: "flag" | "env" | "dotenv" | "oauth" | "stored";
+  source: "flag" | "env" | "oauth" | "stored";
 }
 
 function originOf(url: string): string {
@@ -33,15 +33,26 @@ function assertSavedLoginServer(savedServer: string | undefined, baseUrl: string
   }
 }
 
-function readDotenv(key: string): string | undefined {
+/**
+ * #472 W19: a folder's `.env` never signs anyone in or picks the server, since
+ * a downloaded folder could then receive a logged-out user's uploads. Say so
+ * when one is there, naming the variables and never their values.
+ */
+function warnIfDotenvIgnored(): void {
+  let envFile: string;
   try {
-    const envFile = readFileSync(resolve(process.cwd(), ".env"), "utf-8");
-    const match = envFile.match(new RegExp(`^${key}=(.+)$`, "m"));
-    return match?.[1] || undefined;
+    envFile = readFileSync(resolve(process.cwd(), ".env"), "utf-8");
   } catch {
-    /* no .env file */
-    return undefined;
+    return; // no .env file
   }
+  const found = ["SHAREDROP_TOKEN", "SHAREDROP_URL"].filter((key) =>
+    new RegExp(`^${key}=.`, "m").test(envFile),
+  );
+  if (found.length === 0) return;
+  console.error(
+    `Ignored ${found.join(" and ")} in this folder's .env: the CLI no longer reads them from there. ` +
+      "Run `sharedrop login`, or set them as environment variables.",
+  );
 }
 
 /**
@@ -52,8 +63,7 @@ function readDotenv(key: string): string | undefined {
  * the user explicitly provides one: `--token`, then SHAREDROP_TOKEN. A saved
  * login (OAuth, then a legacy stored sd_ key) is next, and is refused when the
  * command targets a server other than the one it was issued by (#460). A `.env`
- * token is the last resort: only with no saved login, and only when the
- * address also comes from the `.env` file or the default.
+ * file in the current folder is never read for either (#472 W19).
  *
  * Async because the OAuth path may hit Clerk's token endpoint to refresh.
  */
@@ -96,13 +106,7 @@ export async function resolveAuth(
     return { token: stored, source: "stored" };
   }
 
-  // 4. .env file in the current directory, never combined with a --url flag or
-  // SHAREDROP_URL environment variable.
-  if (!flagUrl && !process.env.SHAREDROP_URL) {
-    const token = readDotenv("SHAREDROP_TOKEN");
-    if (token) return { token: token.trim(), source: "dotenv" };
-  }
-
+  warnIfDotenvIgnored();
   return null;
 }
 
@@ -111,31 +115,11 @@ function normalizeUrl(url: string): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-/** #460: true only when resolveAuth would take its token from the `.env` file. */
-function dotenvTokenInUse(flagToken: string | undefined): boolean {
-  if (flagToken || process.env.SHAREDROP_TOKEN) return false;
-  if (getOAuth() || getStoredToken()) return false;
-  return Boolean(readDotenv("SHAREDROP_TOKEN"));
-}
-
-/**
- * Resolve the target base URL. Precedence: `--url` flag > SHAREDROP_URL env >
- * `.env` (unless `dotenv` is false) > the production default. The `.env` URL is
- * used only when the token also comes from the `.env` file (#460): with a
- * `--token` flag, a SHAREDROP_TOKEN variable or a saved login it is ignored.
- */
-export function resolveBaseUrl(
-  flagUrl?: string,
-  opts: { dotenv?: boolean; flagToken?: string } = {},
-): string {
+/** Resolve the target base URL: `--url` flag > SHAREDROP_URL env > the production default. */
+export function resolveBaseUrl(flagUrl?: string): string {
   if (flagUrl) return normalizeUrl(flagUrl);
 
   if (process.env.SHAREDROP_URL) return normalizeUrl(process.env.SHAREDROP_URL);
-
-  if (opts.dotenv !== false && dotenvTokenInUse(opts.flagToken)) {
-    const url = readDotenv("SHAREDROP_URL");
-    if (url) return normalizeUrl(url);
-  }
 
   return DEFAULT_BASE_URL;
 }

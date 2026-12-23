@@ -21,7 +21,7 @@ interface GlobalOpts {
 async function connect(globalOpts: GlobalOpts): Promise<SharedropApiClient> {
   const auth = await resolveAuth(globalOpts.token, globalOpts.url);
   requireAuth(auth);
-  const baseUrl = resolveBaseUrl(globalOpts.url, { flagToken: globalOpts.token });
+  const baseUrl = resolveBaseUrl(globalOpts.url);
   return new SharedropApiClient({ apiKey: auth.token, baseUrl });
 }
 

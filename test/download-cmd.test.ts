@@ -71,7 +71,7 @@ describe("downloadCommand: kind-aware download", () => {
 
     expect(arc).toHaveBeenCalledWith("p_arc_id");
     expect(zip).not.toHaveBeenCalled();
-    expect(createWriteStream).toHaveBeenCalledWith("backup.tar.gz");
+    expect(createWriteStream).toHaveBeenCalledWith("backup.tar.gz", { flags: "wx" });
     expect(Buffer.concat(chunks).toString()).toBe("rawbytes");
     expect(writeFileSync).not.toHaveBeenCalled(); // never buffered in memory
     expect(log).toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe("downloadCommand: kind-aware download", () => {
 
     await downloadCommand("p_arc", {}, {});
 
-    expect(createWriteStream).toHaveBeenCalledWith("p_arc");
+    expect(createWriteStream).toHaveBeenCalledWith("p_arc", { flags: "wx" });
   });
 
   it("C: archive with --output - streams raw bytes to stdout, no log line", async () => {
@@ -133,7 +133,7 @@ describe("downloadCommand: kind-aware download", () => {
 
     expect(zip).toHaveBeenCalledWith("p_html");
     expect(arc).not.toHaveBeenCalled();
-    expect(writeFileSync).toHaveBeenCalledWith("p_html.zip", Buffer.from("zipbytes"));
+    expect(writeFileSync).toHaveBeenCalledWith("p_html.zip", Buffer.from("zipbytes"), { flag: "wx" });
   });
 
   it("E: kind absent (older server) falls back to the zip path", async () => {
@@ -151,7 +151,7 @@ describe("downloadCommand: kind-aware download", () => {
 
     expect(zip).toHaveBeenCalledWith("p_old");
     expect(arc).not.toHaveBeenCalled();
-    expect(writeFileSync).toHaveBeenCalledWith("p_old.zip", Buffer.from("zipbytes"));
+    expect(writeFileSync).toHaveBeenCalledWith("p_old.zip", Buffer.from("zipbytes"), { flag: "wx" });
   });
 });
 

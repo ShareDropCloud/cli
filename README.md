@@ -64,7 +64,7 @@ export SHAREDROP_TOKEN=sd_...
 sharedrop upload report.html
 ```
 
-**Precedence (first match wins):** `--url`/`--token` flags → `SHAREDROP_URL`/`SHAREDROP_TOKEN` env vars → saved browser login (only ever sent to the server it was saved for) → a `SHAREDROP_TOKEN` in a `.env` file in the current directory.
+**Precedence (first match wins):** `--url`/`--token` flags → `SHAREDROP_URL`/`SHAREDROP_TOKEN` env vars → saved browser login (only ever sent to the server it was saved for). A `.env` file in the current directory is never used.
 
 Stored credentials live per-OS: macOS `~/Library/Preferences/sharedrop-nodejs/`,
 Linux `~/.config/sharedrop-nodejs/`, Windows `%APPDATA%\sharedrop-nodejs\`.
@@ -287,6 +287,9 @@ response as a page that doesn't exist, so existence is never leaked.
 
 > The default filename uses the **ref** you pass (`<ref>.zip`), not the page's slug, because the
 > slug isn't known client-side without an extra lookup. Pass `-o` to control the name.
+>
+> Without `-o`, a file that is already there is never overwritten: the command stops and asks for
+> `-o`, which does overwrite.
 
 ### versions and download --version
 
@@ -451,8 +454,8 @@ Full setup guide: https://sharedrop.cloud/docs/custom-domains
 | `SHAREDROP_TOKEN` | API key (`sd_...`) for non-interactive auth |
 | `SHAREDROP_URL` | Override the API base URL (default `https://sharedrop.cloud`) |
 
-Both can also live in a `.env` file in the working directory. The `.env` URL is used only with
-the `.env` token: with `--token`, a `SHAREDROP_TOKEN` variable or a saved login it is ignored.
+Set them in your shell or CI. A `.env` file in the working directory is never used; if you are
+logged out and one holds either name, the CLI tells you it was ignored.
 
 ## Errors you may see
 
