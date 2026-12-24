@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getStoredToken, getOAuth, storeOAuth, clearOAuth } from "./store.js";
-import { refreshOAuth } from "./oauth.js";
+import { assertSafeServerUrl, refreshOAuth } from "./oauth.js";
 import { SharedropApiError } from "../client/api-client.js";
 
 export const DEFAULT_BASE_URL = "https://sharedrop.cloud";
@@ -112,7 +112,9 @@ export async function resolveAuth(
 
 function normalizeUrl(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, "");
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (!/^http:\/\//i.test(trimmed)) return /^https:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  assertSafeServerUrl(trimmed);
+  return trimmed;
 }
 
 /** Resolve the target base URL: `--url` flag > SHAREDROP_URL env > the production default. */

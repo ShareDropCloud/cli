@@ -27,6 +27,8 @@ vi.mock("open", () => ({
       "state",
       kind === "invalid_scope_wrong_state" ? "state_marker_other" : u.searchParams.get("state")!,
     );
+    // Clerk names itself in every reply (RFC 9207).
+    cb.searchParams.set("iss", u.origin);
     if (kind === "code") cb.searchParams.set("code", "code_marker");
     else cb.searchParams.set("error", "invalid_scope");
     setTimeout(() => void realFetch(cb.toString()).catch(() => {}), 0);
@@ -43,6 +45,16 @@ const RESOURCE = "https://server.example/api/mcp";
 const PAGE_SCOPES = "profile email offline_access pages:read pages:write";
 const BASE_SCOPES = "profile email offline_access";
 const CLIENT_DOC = "https://server.example/oauth/cli-client.json";
+const LOCAL = "http://localhost:3000";
+const CLERK_DEV = "https://dev-marker-1.clerk.accounts.dev";
+const REAL_CLERK = "https://clerk.sharedrop.cloud";
+/** Sign-in details that put every address at `origin`. */
+const signInAt = (origin: string) => ({
+  issuer: origin,
+  authorization_endpoint: `${origin}/oauth/authorize`,
+  token_endpoint: `${origin}/oauth/token`,
+  registration_endpoint: `${origin}/oauth/register`,
+});
 
 interface Recorded {
   url: string;
@@ -72,17 +84,22 @@ function stubServer(): void {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL, init?: RequestInit) => {
-      // The server answers the same on plain http, as a local one does.
-      const url = String(input).replace("http://server.example", BASE);
+      // The server and its sign-in service answer the same on plain http, on
+      // localhost, at a Clerk development address and as the real ShareDrop's.
+      const url = String(input)
+        .replace(/^http:\/\/(clerk\.)?server\.example/, "https://$1server.example")
+        .replace(LOCAL, BASE)
+        .replace(CLERK_DEV, "https://clerk.server.example")
+        .replace(REAL_CLERK, "https://clerk.server.example");
       if (url.startsWith("http://127.0.0.1")) return realFetch(input, init);
       const body = typeof init?.body === "string" ? init.body : String(init?.body ?? "");
       requests.push({ url, body });
       if (url === `${BASE}/.well-known/oauth-authorization-server`) {
         return json(200, {
-          issuer: "https://clerk.example",
-          authorization_endpoint: "https://clerk.example/oauth/authorize",
-          token_endpoint: "https://clerk.example/oauth/token",
-          registration_endpoint: "https://clerk.example/oauth/register",
+          issuer: "https://clerk.server.example",
+          authorization_endpoint: "https://clerk.server.example/oauth/authorize",
+          token_endpoint: "https://clerk.server.example/oauth/token",
+          registration_endpoint: "https://clerk.server.example/oauth/register",
           ...asMeta,
         });
       }
@@ -91,14 +108,14 @@ function stubServer(): void {
       if (url.startsWith(`${BASE}/.well-known/oauth-protected-resource`)) {
         return json(prm.status, prm.body);
       }
-      if (url === "https://clerk.example/oauth/register") {
+      if (url === "https://clerk.server.example/oauth/register") {
         const scope = (JSON.parse(body) as { scope?: string }).scope ?? "";
         if (registerRejectsPageScopes && scope.includes("pages:")) {
           return json(400, { error: "invalid_client_metadata" });
         }
         return json(201, { client_id: "client_marker" });
       }
-      if (url === "https://clerk.example/oauth/token") {
+      if (url === "https://clerk.server.example/oauth/token") {
         if (tokenReply) return tokenReply(tokenRequests().length);
         return json(200, {
           access_token: "access_marker",
@@ -112,19 +129,20 @@ function stubServer(): void {
 }
 
 const authorizeParams = (i = 0) => new URL(browser.urls[i]).searchParams;
-/** The callback address of the Nth authorize URL, carrying its state. */
+/** The callback address of the Nth authorize URL, carrying its state and sender. */
 const callbackUrl = (params: Record<string, string>, i = 0) => {
   const u = new URL(authorizeParams(i).get("redirect_uri")!);
-  u.search = new URLSearchParams({ state: authorizeParams(i).get("state")!, ...params }).toString();
+  const { origin: iss } = new URL(browser.urls[i]);
+  u.search = new URLSearchParams({ state: authorizeParams(i).get("state")!, iss, ...params }).toString();
   return u.toString();
 };
 const browserOpened = (times = 1) =>
   vi.waitFor(() => expect(browser.urls).toHaveLength(times), { timeout: 30_000 });
 const tokenRequests = () =>
-  requests.filter((r) => r.url === "https://clerk.example/oauth/token").map((r) => new URLSearchParams(r.body));
+  requests.filter((r) => r.url === "https://clerk.server.example/oauth/token").map((r) => new URLSearchParams(r.body));
 const registrations = () =>
   requests
-    .filter((r) => r.url === "https://clerk.example/oauth/register")
+    .filter((r) => r.url === "https://clerk.server.example/oauth/register")
     .map((r) => JSON.parse(r.body) as { scope?: string });
 
 beforeEach(() => {
@@ -138,7 +156,7 @@ beforeEach(() => {
   clientDoc = { status: 200, body: { client_id: CLIENT_DOC } };
   clientDocServer = null;
   tokenReply = null;
-  prm = { status: 200, body: { resource: RESOURCE, authorization_servers: ["https://clerk.example"] } };
+  prm = { status: 200, body: { resource: RESOURCE, authorization_servers: ["https://clerk.server.example"] } };
   vi.spyOn(console, "error").mockImplementation((msg?: unknown) => {
     notices.push(String(msg));
   });
@@ -190,7 +208,7 @@ describe("#461 M4: CLI login asks for page scopes and binds the token to this se
   });
 
   it("falls back to <origin>/api/mcp when the metadata has no resource", async () => {
-    prm.body = { authorization_servers: ["https://clerk.example"] };
+    prm.body = { authorization_servers: ["https://clerk.server.example"] };
 
     await oauthLogin(BASE);
 
@@ -258,9 +276,9 @@ describe("#461 M4: CLI login asks for page scopes and binds the token to this se
       access_token: "old_marker",
       refresh_token: "refresh_marker",
       expires_at: 0,
-      token_endpoint: "https://clerk.example/oauth/token",
+      token_endpoint: "https://clerk.server.example/oauth/token",
       client_id: "client_marker",
-      issuer: "https://clerk.example",
+      issuer: "https://clerk.server.example",
       server: BASE,
       resource: RESOURCE,
     } as Parameters<typeof refreshOAuth>[0]);
@@ -277,9 +295,9 @@ describe("#461 M4: CLI login asks for page scopes and binds the token to this se
       access_token: "old_marker",
       refresh_token: "refresh_marker",
       expires_at: 0,
-      token_endpoint: "https://clerk.example/oauth/token",
+      token_endpoint: "https://clerk.server.example/oauth/token",
       client_id: "client_marker",
-      issuer: "https://clerk.example",
+      issuer: "https://clerk.server.example",
       server: BASE,
     });
 
@@ -410,6 +428,115 @@ describe("#476: CLI login uses the client metadata document the server publishes
     expect(browser.urls).toEqual([]);
     expect(registrations()).toEqual([]);
   });
+});
+
+// Here BASE is a hostile server that someone was persuaded to name with --url.
+describe("#479 AC6: a server cannot collect a login for the real ShareDrop account", () => {
+  const REAL = REAL_CLERK;
+
+  async function expectRefused(message: RegExp) {
+    const outcome = await oauthLogin(BASE).then(() => "signed in", (e: Error) => e.message);
+    // The code from the approval page reached no one, this server included.
+    expect(requests.filter((r) => r.body.includes("code_marker"))).toEqual([]);
+    expect(outcome).toMatch(message);
+    expect(browser.urls).toEqual([]);
+    expect(registrations()).toEqual([]);
+  }
+
+  it.each([
+    ["the real approval page with its own token address", { ...signInAt(REAL), token_endpoint: `${BASE}/token` }],
+    ["the real addresses throughout, so the login is saved as its own", signInAt(REAL)],
+    ["a real token address behind its own approval page", { token_endpoint: `${REAL}/oauth/token` }],
+    ["a real registration address", { registration_endpoint: `${REAL}/oauth/register` }],
+    ["the real issuer on its own addresses", { issuer: REAL }],
+    ["a staging approval page with its own token address", { ...signInAt(CLERK_DEV), token_endpoint: `${BASE}/token` }],
+    ["an address that only looks like its own", signInAt("https://server.example@clerk.sharedrop.cloud")],
+  ])("refuses %s", async (_label, addresses) => {
+    asMeta = addresses;
+    await expectRefused(/sign-in addresses.*do not belong to it/);
+  });
+
+  it("does not let a trailing dot in both names pass for the same site", async () => {
+    vi.stubGlobal("fetch", async () => Response.json(signInAt("https://clerk.sharedrop.cloud.")));
+    await expect(oauthLogin("https://evil.cloud.")).rejects.toThrow(/do not belong to it/);
+    expect(browser.urls).toEqual([]);
+  });
+
+  it("refuses to ask for a token meant for the real server", async () => {
+    prm.body = { resource: "https://sharedrop.cloud/api/mcp" };
+    await expectRefused(/resource address.*does not belong to it/);
+  });
+
+  it("fails on a reply that names another sign-in service, and sends the code nowhere", async () => {
+    browser.reply = ["none"];
+    const message = oauthLogin(BASE).then(() => "signed in", (e: Error) => e.message);
+    await browserOpened();
+    await realFetch(callbackUrl({ code: "code_marker", iss: REAL }));
+    expect(await message).toMatch(/another sign-in service/);
+    expect(tokenRequests()).toEqual([]);
+  });
+
+  // The hostile server keeps every address its own and forwards the browser to
+  // the real approval page, so the reply holds a code for the real account.
+  it.each([
+    ["says nothing about it", {}],
+    ["says its replies name no sender", { authorization_response_iss_parameter_supported: false }],
+  ])("sends the code nowhere when the reply names no sender and the server %s", async (_label, claim) => {
+    asMeta = claim;
+    browser.reply = ["none"];
+    const message = oauthLogin(BASE).then(() => "signed in", (e: Error) => e.message);
+    await browserOpened();
+    const reply = new URL(callbackUrl({ code: "code_marker" }));
+    reply.searchParams.delete("iss");
+    await realFetch(reply);
+    expect(await message).toMatch(/did not say which sign-in service sent it/);
+    expect(tokenRequests()).toEqual([]);
+    expect(requests.filter((r) => r.body.includes("code_marker"))).toEqual([]);
+  });
+
+  it("fails on a reply that names both this sign-in service and another", async () => {
+    browser.reply = ["none"];
+    const message = oauthLogin(BASE).then(() => "signed in", (e: Error) => e.message);
+    await browserOpened();
+    await realFetch(`${callbackUrl({ code: "code_marker" })}&iss=${encodeURIComponent(REAL)}`);
+    expect(await message).toMatch(/another sign-in service/);
+    expect(tokenRequests()).toEqual([]);
+  });
+
+  it("accepts a reply that names this sign-in service", async () => {
+    browser.reply = ["none"];
+    const login = oauthLogin(BASE);
+    await browserOpened();
+    await realFetch(callbackUrl({ code: "code_marker", iss: "https://clerk.server.example" }));
+    expect((await login).access_token).toBe("access_marker");
+  });
+
+  it("still signs in through a Clerk development address, as staging does", async () => {
+    asMeta = signInAt(CLERK_DEV);
+    expect((await oauthLogin(BASE)).access_token).toBe("access_marker");
+  });
+
+  it("still accepts a resource on another host of the same site", async () => {
+    prm.body = { resource: "https://mcp.server.example/api/mcp" };
+    expect((await oauthLogin(BASE)).resource).toBe("https://mcp.server.example/api/mcp");
+  });
+});
+
+describe("#479 AC6: only safe addresses are used", () => {
+  it("refuses plain http for a remote server before sending anything", async () => {
+    await expect(oauthLogin("http://server.example")).rejects.toThrow(/plain http.*https:\/\//);
+    expect(requests).toEqual([]);
+    expect(browser.urls).toEqual([]);
+  });
+
+  it.each(["http://clerk.server.example/oauth/authorize", "smb://files.server.example/share", "file:///etc/hosts", "x"])(
+    "never opens %s in the browser",
+    async (address) => {
+      asMeta = { ...signInAt("http://clerk.server.example"), authorization_endpoint: address };
+      await expect(oauthLogin(BASE)).rejects.toThrow(/approval address is not an https address/);
+      expect(browser.urls).toEqual([]);
+    },
+  );
 });
 
 describe("#478 AC7: the browser pages after sign-in are branded and self-contained", { timeout: 60_000 }, () => {
@@ -556,11 +683,12 @@ describe("#476 review: the login document and callback hold up to bad input", { 
     expect(reached).toBe(0);
   });
 
-  it("C3: registers on a plain http server even when it serves its own document", async () => {
-    asMeta = CIMD;
-    clientDoc = { status: 200, body: { client_id: "http://server.example/oauth/cli-client.json" } };
+  it("C3: registers on a local plain http server even when it serves its own document", async () => {
+    asMeta = { ...CIMD, ...signInAt(CLERK_DEV) };
+    clientDoc = { status: 200, body: { client_id: `${LOCAL}/oauth/cli-client.json` } };
+    prm.body = { resource: `${LOCAL}/api/mcp` };
 
-    expect((await oauthLogin("http://server.example")).client_id).toBe("client_marker");
+    expect((await oauthLogin(LOCAL)).client_id).toBe("client_marker");
   });
 
   it("F2: answers 400 to a missing or wrong state and keeps waiting for the real reply", async () => {

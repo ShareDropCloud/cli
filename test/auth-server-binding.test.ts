@@ -232,6 +232,25 @@ describe("#460 S5: a saved login stays with its own server", () => {
     expect(calls).toEqual([{ url: `${SERVER_B}/api/v1/me`, auth: "Bearer env_marker" }]);
   });
 
+  it("#479 AC6: sends no credential over plain http to a remote server", async () => {
+    const code = await runForExit(() =>
+      whoamiCommand({}, { url: "http://b.example", token: "flag_marker" }),
+    );
+
+    expect(calls).toEqual([]);
+    expect(code).not.toBe(0);
+    expect(printedErr()).toContain("plain http");
+  });
+
+  it.each(["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"])(
+    "#479 AC6: plain http still works for %s",
+    async (url) => {
+      await runForExit(() => whoamiCommand({}, { url, token: "flag_marker" }));
+
+      expect(calls).toEqual([{ url: `${url}/api/v1/me`, auth: "Bearer flag_marker" }]);
+    },
+  );
+
   it("a saved login with no recorded server is used against the default address", async () => {
     saveOAuth();
 

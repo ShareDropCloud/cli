@@ -70,7 +70,46 @@ interface AuthServerMetadata {
 const b64url = (buf: Buffer) =>
   buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** #479: plain http would show the login to the network, so only a local server may use it. */
+export function assertSafeServerUrl(baseUrl: string): void {
+  const { protocol, hostname, host } = new URL(baseUrl);
+  if (protocol === "https:" || LOCAL_HOSTS.includes(hostname)) return;
+  throw new Error(`Refusing plain http for ${host}: it would expose your login. Use https://${host} instead.`);
+}
+
+/** `sharedrop.cloud` for clerk.sharedrop.cloud and staging.sharedrop.cloud. */
+function siteOf(url: string): string {
+  const { hostname } = new URL(url);
+  if (LOCAL_HOSTS.includes(hostname)) return "localhost";
+  return hostname.replace(/\.$/, "").split(".").slice(-2).join(".");
+}
+
+/**
+ * #479: the server names its own sign-in addresses, so a hostile one could name
+ * ShareDrop's real approval page beside its own token address and be sent the
+ * code. All of them must share one origin, on the server's own site or at a
+ * Clerk development address (staging and local servers; no real accounts).
+ */
+function assertOwnSignIn(baseUrl: string, m: AuthServerMetadata): void {
+  const origins = [m.issuer, m.authorization_endpoint, m.token_endpoint, m.registration_endpoint]
+    .filter((address): address is string => Boolean(address))
+    .map((address) => (URL.canParse(address) ? new URL(address).origin : null));
+  const [origin] = origins;
+  const own =
+    origin !== null &&
+    origins.every((other) => other === origin) &&
+    (siteOf(origin) === siteOf(baseUrl) || new URL(origin).hostname.endsWith(".clerk.accounts.dev"));
+  if (!own) {
+    throw new Error(
+      `The sign-in addresses ${new URL(baseUrl).host} gave do not belong to it, so login stopped. Check the --url address.`,
+    );
+  }
+}
+
 async function discover(baseUrl: string): Promise<AuthServerMetadata> {
+  assertSafeServerUrl(baseUrl);
   const url = `${baseUrl.replace(/\/$/, "")}/.well-known/oauth-authorization-server`;
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) {
@@ -80,27 +119,40 @@ async function discover(baseUrl: string): Promise<AuthServerMetadata> {
   if (!m.authorization_endpoint || !m.token_endpoint) {
     throw new Error("OAuth discovery document is missing required endpoints.");
   }
-  return m as AuthServerMetadata;
+  // #479: this one goes to the system opener, which would open any kind of address.
+  if (!URL.canParse(m.authorization_endpoint) || new URL(m.authorization_endpoint).protocol !== "https:") {
+    throw new Error("The server's approval address is not an https address, so it was not opened.");
+  }
+  assertOwnSignIn(baseUrl, m as AuthServerMetadata);
+  return { ...(m as AuthServerMetadata), authorization_endpoint: new URL(m.authorization_endpoint).href };
 }
 
 /**
  * #461: the resource the server publishes in its protected-resource metadata,
- * or `<origin>/api/mcp` when that cannot be read.
+ * or `<origin>/api/mcp` when that cannot be read. #479: it must be on the
+ * server's own site, or the login would work on the server it names.
  */
 async function discoverResource(baseUrl: string): Promise<string> {
   const origin = new URL(baseUrl).origin;
+  let resource = "";
   try {
     const res = await fetch(`${origin}/.well-known/oauth-protected-resource/mcp`, {
       headers: { Accept: "application/json" },
     });
     if (res.ok) {
       const m = (await res.json()) as { resource?: unknown };
-      if (typeof m.resource === "string" && m.resource) return m.resource;
+      if (typeof m.resource === "string") resource = m.resource;
     }
   } catch {
     /* fall back below */
   }
-  return `${origin}/api/mcp`;
+  if (!resource) return `${origin}/api/mcp`;
+  if (!URL.canParse(resource) || siteOf(resource) !== siteOf(origin)) {
+    throw new Error(
+      `The resource address ${new URL(origin).host} gave does not belong to it, so login stopped. Check the --url address.`,
+    );
+  }
+  return resource;
 }
 
 /**
@@ -290,6 +342,18 @@ export async function oauthLogin(baseUrl: string, documentTimeoutMs = 5_000): Pr
         return fail("Access was denied in the browser. Run `sharedrop login` to try again.");
       }
       if (err || !code) return fail(err || "Login failed.");
+      // #479: RFC 9207. A hostile approval page can forward the browser to the
+      // real one, so the reply must say who sent it, and that must be who we
+      // asked (assertOwnSignIn holds the issuer and token address to one
+      // origin). Clerk always says; never let the server excuse a reply.
+      const senders = u.searchParams.getAll("iss");
+      if (senders.length === 0) {
+        return fail("The reply did not say which sign-in service sent it, so login stopped. Check the --url address.");
+      }
+      const { origin } = new URL(meta.token_endpoint);
+      if (senders.some((iss) => !URL.canParse(iss) || new URL(iss).origin !== origin)) {
+        return fail("The reply came from another sign-in service, so login stopped. Check the --url address.");
+      }
 
       // Exchange the code (public client: client_id + PKCE verifier, no secret).
       fetch(meta.token_endpoint, {
