@@ -412,6 +412,10 @@ A saved login is only sent to the server it was issued by. A command aimed at an
 (`--url` or `SHAREDROP_URL`) stops with exit code `2` and asks you to run
 `sharedrop login --url <server>`.
 
+Login asks for the ShareDrop page permissions (`pages:read` and `pages:write`) and ties the
+sign-in to that server. A server that does not offer them yet signs you in without them, with a
+one-line notice.
+
 ## JSON output & scripting
 
 Every command accepts `--json`, and emits JSON automatically when stdout is not a TTY:
