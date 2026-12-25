@@ -54,7 +54,7 @@ export interface OAuthCreds {
   /**
    * #461: the resource this login's tokens were issued for, sent again on
    * every refresh. Absent on logins saved before #461; their refresh sends no
-   * resource so the server keeps treating them as before.
+   * resource, so the server refuses the new token (#486): log in again.
    */
   resource?: string;
 }
@@ -79,17 +79,22 @@ export function assertSafeServerUrl(baseUrl: string): void {
   throw new Error(`Refusing plain http for ${host}: it would expose your login. Use https://${host} instead.`);
 }
 
-/** `sharedrop.cloud` for clerk.sharedrop.cloud and staging.sharedrop.cloud. */
-function siteOf(url: string): string {
-  const { hostname } = new URL(url);
-  if (LOCAL_HOSTS.includes(hostname)) return "localhost";
-  return hostname.replace(/\.$/, "").split(".").slice(-2).join(".");
+/**
+ * #486: whether an address the server named is on the server's own host, or on
+ * the one host ShareDrop puts beside it for that job (`clerk.` for sign-in,
+ * `mcp.` for the resource). Any other host under the same domain is refused.
+ */
+function isOwnHost(address: string, baseUrl: string, beside: "clerk" | "mcp"): boolean {
+  const { hostname } = new URL(address);
+  const server = new URL(baseUrl).hostname;
+  if (LOCAL_HOSTS.includes(server)) return LOCAL_HOSTS.includes(hostname);
+  return hostname === server || hostname === `${beside}.${server}`;
 }
 
 /**
  * #479: the server names its own sign-in addresses, so a hostile one could name
  * ShareDrop's real approval page beside its own token address and be sent the
- * code. All of them must share one origin, on the server's own site or at a
+ * code. All of them must share one origin, on the server's own hosts or at a
  * Clerk development address (staging and local servers; no real accounts).
  */
 function assertOwnSignIn(baseUrl: string, m: AuthServerMetadata): void {
@@ -100,7 +105,7 @@ function assertOwnSignIn(baseUrl: string, m: AuthServerMetadata): void {
   const own =
     origin !== null &&
     origins.every((other) => other === origin) &&
-    (siteOf(origin) === siteOf(baseUrl) || new URL(origin).hostname.endsWith(".clerk.accounts.dev"));
+    (isOwnHost(origin, baseUrl, "clerk") || new URL(origin).hostname.endsWith(".clerk.accounts.dev"));
   if (!own) {
     throw new Error(
       `The sign-in addresses ${new URL(baseUrl).host} gave do not belong to it, so login stopped. Check the --url address.`,
@@ -130,7 +135,7 @@ async function discover(baseUrl: string): Promise<AuthServerMetadata> {
 /**
  * #461: the resource the server publishes in its protected-resource metadata,
  * or `<origin>/api/mcp` when that cannot be read. #479: it must be on the
- * server's own site, or the login would work on the server it names.
+ * server's own hosts, or the login would work on the server it names.
  */
 async function discoverResource(baseUrl: string): Promise<string> {
   const origin = new URL(baseUrl).origin;
@@ -147,7 +152,7 @@ async function discoverResource(baseUrl: string): Promise<string> {
     /* fall back below */
   }
   if (!resource) return `${origin}/api/mcp`;
-  if (!URL.canParse(resource) || siteOf(resource) !== siteOf(origin)) {
+  if (!URL.canParse(resource) || !isOwnHost(resource, origin, "mcp")) {
     throw new Error(
       `The resource address ${new URL(origin).host} gave does not belong to it, so login stopped. Check the --url address.`,
     );

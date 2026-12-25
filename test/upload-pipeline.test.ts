@@ -547,6 +547,33 @@ describe("formatUploadResult sanitiser warnings (#276)", () => {
     }
   });
 
+  it("prints server text without control codes (#486)", () => {
+    const previous = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const output = formatUploadResult(
+        {
+          ...result,
+          title: "\x1b[2JWarned\x07",
+          full_url: "https://app.example.com/\x1b]8;;x",
+          sanitiser_warnings: [{ ...SANITISER_WARNINGS[0], message: "\x1b[1ARemoved\x9b" }],
+          same_title_pages: [{ id: "p", full_url: "https://app.example.com/\x07twin" }],
+        } as unknown as Parameters<typeof formatUploadResult>[0],
+        "https://app.example.com",
+        {},
+      );
+      const all = [output, ...error.mock.calls.map((c) => String(c[0]))].join("\n");
+      expect(all).toContain("[2JWarned");
+      expect(all).toContain("[1ARemoved");
+      expect(all).toContain("/twin");
+      expect(all).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+    } finally {
+      if (previous) Object.defineProperty(process.stdout, "isTTY", previous);
+      else delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+  });
+
   it("suppresses the stderr copy when --json is set", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 

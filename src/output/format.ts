@@ -26,9 +26,10 @@ export interface FormatOptions {
 
 /**
  * #446: drop C0 and C1 control characters (escape sequences, terminal links,
- * bells) from server text before it is printed in a table. JSON output stays raw.
+ * bells) from server text before it is printed in a table or an error (#486).
+ * JSON output stays raw.
  */
-function plain(text: string): string {
+export function plain(text: string): string {
   return text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 }
 
@@ -540,7 +541,7 @@ export function formatLinkCreated(link: EphemeralLink, opts: FormatOptions): str
   }
   const lines = [
     chalk.green("Disappearing link created"),
-    `  ${chalk.cyan(link.url)}`,
+    `  ${chalk.cyan(link.url ?? "hidden")}`,
     chalk.dim(`  ID: ${link.id}`),
     `  ${linkAudienceLabel(link)}`,
   ];
@@ -581,7 +582,7 @@ export function formatLinkList(links: EphemeralLink[], opts: FormatOptions): str
         : linkAudienceLabel(link),
       linkViewsLabel(link),
       link.expires_at ? new Date(link.expires_at).toLocaleString() : "no time limit",
-      link.status === "active" ? chalk.cyan(link.url) : chalk.dim(link.url),
+      link.status === "active" ? chalk.cyan(link.url ?? "hidden") : chalk.dim(link.url ?? "hidden"),
     ]);
   }
   return table.toString();
@@ -596,9 +597,11 @@ export function formatLinkPeopleUpdated(
   }
   return [
     chalk.green(`Updated link ${result.id}: ${result.added} added, ${result.removed} removed.`),
-    result.emails.length > 0
-      ? `  People: ${result.emails.join(", ")}`
-      : chalk.dim("  Nobody is on this link now, so nobody can open it."),
+    result.emails === undefined
+      ? chalk.dim("  People: hidden")
+      : result.emails.length > 0
+        ? `  People: ${result.emails.join(", ")}`
+        : chalk.dim("  Nobody is on this link now, so nobody can open it."),
     // #366: the daily share-email limit could not cover everyone added.
     ...(result.email_warning ? [chalk.yellow(`  ${result.email_warning.message}`)] : []),
   ].join("\n");

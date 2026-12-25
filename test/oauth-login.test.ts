@@ -462,6 +462,26 @@ describe("#479 AC6: a server cannot collect a login for the real ShareDrop accou
     expect(browser.urls).toEqual([]);
   });
 
+  // #486: a host that shares only the parent domain is not the server's own.
+  it.each([
+    ["another host beside its sign-in host", signInAt("https://other.server.example")],
+    ["a host under its sign-in host", signInAt("https://a.clerk.server.example")],
+  ])("refuses sign-in at %s (#486)", async (_label, addresses) => {
+    asMeta = addresses;
+    await expectRefused(/sign-in addresses.*do not belong to it/);
+  });
+
+  it("refuses the real sign-in when another host under sharedrop.cloud names it (#486)", async () => {
+    vi.stubGlobal("fetch", async () => Response.json(signInAt(REAL)));
+    await expect(oauthLogin("https://old.sharedrop.cloud")).rejects.toThrow(/do not belong to it/);
+    expect(browser.urls).toEqual([]);
+  });
+
+  it("refuses a resource on another host that shares only the domain (#486)", async () => {
+    prm.body = { resource: "https://other.server.example/api/mcp" };
+    await expectRefused(/resource address.*does not belong to it/);
+  });
+
   it("refuses to ask for a token meant for the real server", async () => {
     prm.body = { resource: "https://sharedrop.cloud/api/mcp" };
     await expectRefused(/resource address.*does not belong to it/);
@@ -519,6 +539,23 @@ describe("#479 AC6: a server cannot collect a login for the real ShareDrop accou
   it("still accepts a resource on another host of the same site", async () => {
     prm.body = { resource: "https://mcp.server.example/api/mcp" };
     expect((await oauthLogin(BASE)).resource).toBe("https://mcp.server.example/api/mcp");
+  });
+
+  // The addresses ShareDrop really publishes: brand.ts and the docs for
+  // production, the staging smoke skills for staging.
+  it.each([
+    ["production", "https://sharedrop.cloud", REAL, "https://sharedrop.cloud/api/mcp"],
+    ["production's mcp host", "https://sharedrop.cloud", REAL, "https://mcp.sharedrop.cloud/api/mcp"],
+    ["staging", "https://staging.sharedrop.cloud", CLERK_DEV, "https://staging.sharedrop.cloud/api/mcp"],
+  ])("signs in to %s (#486)", async (_label, server, signIn, resource) => {
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) =>
+      served(String(input).replace(server, BASE), init),
+    );
+    asMeta = signInAt(signIn);
+    prm.body = { resource };
+    clientDoc.body = { client_id: `${server}/oauth/cli-client.json` };
+    expect(await oauthLogin(server)).toMatchObject({ access_token: "access_marker", resource });
   });
 });
 

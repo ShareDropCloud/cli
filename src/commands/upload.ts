@@ -22,7 +22,7 @@ import {
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { resolveWorkspace, staleDefaultHint, type WorkspaceChoice } from "../auth/workspace.js";
 import { requireAuth, handleError } from "../output/errors.js";
-import { isTTY, shouldOutputJson } from "../output/format.js";
+import { isTTY, plain, shouldOutputJson } from "../output/format.js";
 import { resolveDestinationFolder } from "./folder.js";
 import { resolveReservationTarget } from "./reservation.js";
 
@@ -812,20 +812,20 @@ export function formatUploadResult(
   }
   if (warnings.length) {
     console.error(
-      ["Warnings:", ...warnings.map((warning) => `  ${warning.message}`)].join("\n"),
+      ["Warnings:", ...warnings.map((warning) => `  ${plain(warning.message)}`)].join("\n"),
     );
   }
   if (result.same_title_pages?.length) {
     console.error(
       [
         "Other pages with this title:",
-        ...result.same_title_pages.map((page) => `  ${page.full_url}`),
+        ...result.same_title_pages.map((page) => `  ${plain(page.full_url)}`),
       ].join("\n"),
     );
   }
   return [
-    result.title,
-    `  ${fullUrl}`,
+    plain(result.title),
+    `  ${plain(fullUrl)}`,
     `  ID: ${result.page_id}`,
     // #383: the effective mode comes from the server, so a page that took the
     // account default (or kept its mode on a re-upload) says which it got.

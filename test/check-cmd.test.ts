@@ -310,6 +310,40 @@ describe("sharedrop check (#383)", () => {
     expect(calls).toEqual([]);
   });
 
+  // #486: server text must not reach the terminal with its control codes.
+  it.each([
+    [
+      "a size refusal",
+      { "PUT /01HXXXEXAMPLEULID": () => jsonResponse(413, { error: "\x1b[2Jtoo\x07 large\x9b1A" }) },
+      "[2Jtoo large1A",
+    ],
+    [
+      "a warning and a page address",
+      {
+        "POST /api/upload/lint": () =>
+          jsonResponse(200, {
+            ...LINT_RESPONSE,
+            warnings: [{ code: "x", message: "\x1b[2Jremoved\x07" }],
+            same_title_pages: [{ id: "p", full_url: "https://app.example.com/\x1b]8;;x" }],
+          }),
+      },
+      "[2Jremoved",
+    ],
+  ])("prints %s without control codes", async (_label, routes, expected) => {
+    stubSingle(routes);
+    const previous = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+      expect(await runForExit(() => checkCommand(writeTmpFile("q3.html", "<h1>Q3</h1>"), {}))).toBe(1);
+    } finally {
+      if (previous) Object.defineProperty(process.stdout, "isTTY", previous);
+      else delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+    const text = stdout.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+  });
+
   it("human output is a short summary", async () => {
     stubSingle();
     const previous = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");

@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import { SharedropApiError } from "../client/api-client.js";
 import type { AuthResult } from "../auth/resolve.js";
-import { shouldOutputJson, type FormatOptions } from "./format.js";
+import { plain, shouldOutputJson, type FormatOptions } from "./format.js";
 import type { BillingErrorEnvelope } from "../client/types.js";
 
 export const EXIT_CODES = {
@@ -111,6 +111,13 @@ function renderEnvelope(env: BillingErrorEnvelope["error"]): string {
   return [headline, costLine, upgradeLine].join("\n");
 }
 
+/** #486: the envelope with control characters dropped from every text field the server sent. */
+function plainEnvelope(env: BillingErrorEnvelope["error"]): BillingErrorEnvelope["error"] {
+  return JSON.parse(JSON.stringify(env), (_key, value) =>
+    typeof value === "string" ? plain(value) : value,
+  );
+}
+
 /** `hint` is one extra text-mode line after an API error (never in --json). */
 export function handleError(error: unknown, opts: FormatOptions, hint?: string): never {
   if (error instanceof SharedropApiError) {
@@ -133,7 +140,7 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
     // of a bare `Error:` line. JSON mode falls through to the structured branch
     // so machine output stays { error: { code, message } }.
     if (error.code === "FOLDERS_RESTRICTED" && !shouldOutputJson(opts)) {
-      console.error(error.message);
+      console.error(plain(error.message));
       console.error(`Upgrade: ${chalk.cyan("https://sharedrop.cloud/pricing")}`);
       process.exit(exitCode);
     }
@@ -142,7 +149,7 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
         // --json mode: emit envelope verbatim under `error` key per D-20.
         console.error(JSON.stringify({ error: error.envelope }, null, 2));
       } else {
-        console.error(renderEnvelope(error.envelope));
+        console.error(renderEnvelope(plainEnvelope(error.envelope)));
       }
     } else if (shouldOutputJson(opts)) {
       console.error(
@@ -171,9 +178,9 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
         ),
       );
     } else {
-      console.error(chalk.red(`Error: ${error.message}`));
+      console.error(chalk.red(`Error: ${plain(error.message)}`));
       if (error.response?.reason && error.response.reason !== error.message) {
-        console.error(`Reason: ${error.response.reason}`);
+        console.error(`Reason: ${plain(error.response.reason)}`);
       }
       if (error.response?.retryable === true) {
         console.error(
@@ -183,7 +190,7 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
         );
       }
       if (error.response?.requestId) {
-        console.error(`Request ID: ${error.response.requestId}`);
+        console.error(`Request ID: ${plain(error.response.requestId)}`);
       }
       if (hint) console.error(hint);
     }
@@ -194,7 +201,7 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
   if (shouldOutputJson(opts)) {
     console.error(JSON.stringify({ error: { code: "UNKNOWN", message } }, null, 2));
   } else {
-    console.error(chalk.red(`Error: ${message}`));
+    console.error(chalk.red(`Error: ${plain(message)}`));
   }
   process.exit(EXIT_CODES.ERROR);
 }

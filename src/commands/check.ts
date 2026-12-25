@@ -8,7 +8,7 @@ import { normalizePageRef } from "../client/page-ref.js";
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { resolveWorkspace, staleDefaultHint, type WorkspaceChoice } from "../auth/workspace.js";
 import { requireAuth, handleError, EXIT_CODES } from "../output/errors.js";
-import { isTTY, shouldOutputJson } from "../output/format.js";
+import { isTTY, plain, shouldOutputJson } from "../output/format.js";
 import {
   defaultTitle,
   isDirectory,
@@ -59,7 +59,7 @@ function formatCheckResult(result: CheckResult, opts: { json?: boolean }): strin
   ];
   if (!("kind" in result)) {
     const limit = result.size_limit_bytes ? ` (limit ${formatBytes(result.size_limit_bytes)})` : "";
-    lines.push(`  Too large: ${formatBytes(result.size_bytes)}${limit}`, `  ${result.message}`);
+    lines.push(`  Too large: ${formatBytes(result.size_bytes)}${limit}`, `  ${plain(result.message)}`);
     return lines.join("\n");
   }
   lines.push(
@@ -74,12 +74,12 @@ function formatCheckResult(result: CheckResult, opts: { json?: boolean }): strin
   }
   if (result.files !== undefined) lines.push(`  Files: ${result.files}`);
   if (result.warnings.length) {
-    lines.push("Warnings:", ...result.warnings.map((w) => `  ${w.message}`));
+    lines.push("Warnings:", ...result.warnings.map((w) => `  ${plain(w.message)}`));
   }
   if (result.same_title_pages.length) {
     lines.push(
       "Other pages with this title:",
-      ...result.same_title_pages.map((page) => `  ${page.full_url}`),
+      ...result.same_title_pages.map((page) => `  ${plain(page.full_url)}`),
     );
   }
   return lines.join("\n");

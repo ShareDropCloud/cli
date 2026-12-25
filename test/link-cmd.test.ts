@@ -18,7 +18,7 @@ import {
   parseDuration,
   parseEmailList,
 } from "../src/commands/link.js";
-import { formatLinkCreated, formatLinkList } from "../src/output/format.js";
+import { formatLinkCreated, formatLinkList, formatLinkPeopleUpdated } from "../src/output/format.js";
 import type { EphemeralLink } from "../src/client/types.js";
 
 const EM_DASH = "\u2014";
@@ -203,6 +203,42 @@ describe("human output", () => {
       const list = formatLinkList([sample], {});
       expect(list).toContain("1 of 3");
       expect(list).not.toContain(EM_DASH);
+    } finally {
+      restore();
+    }
+  });
+
+  it("prints a people update that has no emails (#486)", () => {
+    const restore = forceTTY();
+    try {
+      const reply = {
+        id: "link-1",
+        audience: "people" as const,
+        added: 1,
+        removed: 0,
+        view_count: 0,
+        max_views: null,
+        expires_at: null,
+        status: "active" as const,
+      };
+      const text = formatLinkPeopleUpdated(reply, {});
+      expect(text).toContain("1 added, 0 removed");
+      expect(text).toContain("hidden");
+      expect(text).not.toContain("undefined");
+    } finally {
+      restore();
+    }
+  });
+
+  it("says hidden when the server withholds the address (#486)", () => {
+    const restore = forceTTY();
+    try {
+      const { url: _url, token: _token, ...withheld } = sample;
+      const revoked = { ...withheld, id: "link-2", status: "revoked" as const };
+      for (const text of [formatLinkCreated(withheld, {}), formatLinkList([withheld], {}), formatLinkList([revoked], {})]) {
+        expect(text).toContain("hidden");
+        expect(text).not.toContain("undefined");
+      }
     } finally {
       restore();
     }

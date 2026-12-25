@@ -261,8 +261,9 @@ export type EphemeralLinkAudience = "anyone" | "people";
 
 export interface EphemeralLink {
   id: string;
-  url: string;
-  token: string;
+  /** Address and token: left out for a caller without the share permission. */
+  url?: string;
+  token?: string;
   audience: EphemeralLinkAudience;
   /** The named people on a "people" link; empty for "anyone". */
   emails: string[];
@@ -294,7 +295,8 @@ export interface CreateEphemeralLinkBody {
 export interface EphemeralLinkPeopleResult {
   id: string;
   audience: EphemeralLinkAudience;
-  emails: string[];
+  /** Left out when the caller cannot read the people list (#486). */
+  emails?: string[];
   added: number;
   removed: number;
   /** The newly added people who are being emailed the link. */
