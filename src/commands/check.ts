@@ -1,4 +1,3 @@
-import ora from "ora";
 import {
   SharedropApiClient,
   SharedropApiError,
@@ -8,7 +7,8 @@ import { normalizePageRef } from "../client/page-ref.js";
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { resolveWorkspace, staleDefaultHint, type WorkspaceChoice } from "../auth/workspace.js";
 import { requireAuth, handleError, EXIT_CODES } from "../output/errors.js";
-import { isTTY, plain, shouldOutputJson } from "../output/format.js";
+import { isTTY, plainAll, shouldOutputJson, toJson } from "../output/format.js";
+import { startSpinner } from "../output/spinner.js";
 import {
   defaultTitle,
   isDirectory,
@@ -48,10 +48,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatCheckResult(result: CheckResult, opts: { json?: boolean }): string {
+export function formatCheckResult(reply: CheckResult, opts: { json?: boolean }): string {
   if (shouldOutputJson(opts)) {
-    return JSON.stringify({ data: result }, null, 2);
+    return toJson({ data: reply });
   }
+  const result = plainAll(reply);
   const lines = [
     result.would_change
       ? "Check: uploading would change or block this content."
@@ -59,7 +60,7 @@ function formatCheckResult(result: CheckResult, opts: { json?: boolean }): strin
   ];
   if (!("kind" in result)) {
     const limit = result.size_limit_bytes ? ` (limit ${formatBytes(result.size_limit_bytes)})` : "";
-    lines.push(`  Too large: ${formatBytes(result.size_bytes)}${limit}`, `  ${plain(result.message)}`);
+    lines.push(`  Too large: ${formatBytes(result.size_bytes)}${limit}`, `  ${result.message}`);
     return lines.join("\n");
   }
   lines.push(
@@ -74,12 +75,12 @@ function formatCheckResult(result: CheckResult, opts: { json?: boolean }): strin
   }
   if (result.files !== undefined) lines.push(`  Files: ${result.files}`);
   if (result.warnings.length) {
-    lines.push("Warnings:", ...result.warnings.map((w) => `  ${plain(w.message)}`));
+    lines.push("Warnings:", ...result.warnings.map((w) => `  ${w.message}`));
   }
   if (result.same_title_pages.length) {
     lines.push(
       "Other pages with this title:",
-      ...result.same_title_pages.map((page) => `  ${plain(page.full_url)}`),
+      ...result.same_title_pages.map((page) => `  ${page.full_url}`),
     );
   }
   return lines.join("\n");
@@ -134,7 +135,7 @@ export async function checkCommand(
       pageId,
     };
 
-    const spinner = isTTY() && !shouldOutputJson(opts) ? ora("Checking...").start() : null;
+    const spinner = isTTY() && !shouldOutputJson(opts) ? startSpinner("Checking...") : null;
     let sizeBytes = 0;
     try {
       if (bundle) {

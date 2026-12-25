@@ -47,8 +47,8 @@ Requires Node.js **>= 20.10.0**.
 
 ## Authentication
 
-Interactive (opens a browser, Clerk sign-in; credentials are stored locally, like `gh`
-or `glab`):
+Interactive (opens a browser; after you approve, paste the code it shows into the terminal;
+credentials are stored locally):
 
 ```bash
 sharedrop login

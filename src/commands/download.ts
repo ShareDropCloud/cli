@@ -5,7 +5,7 @@ import { SharedropApiClient, SharedropApiError } from "../client/api-client.js";
 import { normalizePageRef } from "../client/page-ref.js";
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { requireAuth, handleError } from "../output/errors.js";
-import { shouldOutputJson } from "../output/format.js";
+import { plain, shouldOutputJson, toJson } from "../output/format.js";
 
 /**
  * #139: `sharedrop download <id>` writes a page's artefact to disk.
@@ -44,7 +44,8 @@ function isFilenameLike(title: string): boolean {
 /** #418: the file name from `Content-Disposition`, without any path part. */
 function dispositionFilename(header: string | null): string | null {
   const name = header?.match(/filename="([^"]+)"/)?.[1];
-  const base = name?.split(/[/\\]/).pop();
+  // #487: the saved name is the cleaned name that gets printed.
+  const base = name === undefined ? undefined : plain(name.split(/[/\\]/).pop() ?? "").trim();
   return base && base !== "." && base !== ".." ? base : null;
 }
 
@@ -129,10 +130,10 @@ export async function downloadCommand(
       if (shouldOutputJson(opts)) {
         const version = opts.version === "latest" ? "latest" : Number(opts.version);
         console.log(
-          JSON.stringify({ data: { id: ref, version, path, filename, size_bytes: size } }, null, 2),
+          toJson({ data: { id: ref, version, path, filename, size_bytes: size } }),
         );
       } else {
-        console.log(`Downloaded ${ref} version ${opts.version} → ${path} (${size} bytes)`);
+        console.log(plain(`Downloaded ${ref} version ${opts.version} → ${path} (${size} bytes)`));
       }
       return;
     }
@@ -154,11 +155,11 @@ export async function downloadCommand(
         return;
       }
 
-      const path =
-        opts.output ??
-        (page.title && isFilenameLike(page.title) ? page.title : ref);
+      // #487: cleaned before it is checked, so the file has the name we print.
+      const title = plain(page.title ?? "");
+      const path = opts.output ?? (isFilenameLike(title) ? title : ref);
       await saveStream(body, path, opts.output === undefined);
-      console.log(`Downloaded ${ref} → ${path} (${statSync(path).size} bytes)`);
+      console.log(plain(`Downloaded ${ref} → ${path} (${statSync(path).size} bytes)`));
       return;
     }
 
@@ -179,7 +180,7 @@ export async function downloadCommand(
         throw nameTakenError(err, path);
       }
     }
-    console.log(`Downloaded ${ref} → ${path} (${buf.length} bytes)`);
+    console.log(plain(`Downloaded ${ref} → ${path} (${buf.length} bytes)`));
   } catch (err) {
     handleError(err, opts);
   }

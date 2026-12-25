@@ -102,6 +102,19 @@ describe("#472 W16: download never overwrites a file it named itself", () => {
     expect(readdirSync(".")).toEqual(["abc234"]);
   });
 
+  it("saves an archive under the cleaned name it prints (#487)", async () => {
+    servePage({ title: "a\x1b[2K\x9bb.zip", kind: "archive" });
+    expect(await run()).toBeUndefined();
+    expect(readdirSync(".")).toEqual(["a[2Kb.zip"]);
+    expect(console.log).toHaveBeenCalledWith("Downloaded abc234 → a[2Kb.zip (9 bytes)");
+  });
+
+  it("does not take a name that starts with a dot once it is cleaned (#487)", async () => {
+    servePage({ title: "\x9b.eslintrc.js", kind: "archive" });
+    expect(await run()).toBeUndefined();
+    expect(readdirSync(".")).toEqual(["abc234"]);
+  });
+
   it("removes its own part-written file when the download breaks, so it can be run again", async () => {
     let sent = false;
     const broken = new ReadableStream<Uint8Array>({

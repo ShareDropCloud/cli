@@ -8,7 +8,6 @@ import {
   resolve as resolvePath,
   sep,
 } from "node:path";
-import ora from "ora";
 import {
   SharedropApiClient,
   SharedropApiError,
@@ -22,7 +21,8 @@ import {
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { resolveWorkspace, staleDefaultHint, type WorkspaceChoice } from "../auth/workspace.js";
 import { requireAuth, handleError } from "../output/errors.js";
-import { isTTY, plain, shouldOutputJson } from "../output/format.js";
+import { isTTY, plain, plainAll, shouldOutputJson, toJson } from "../output/format.js";
+import { startSpinner } from "../output/spinner.js";
 import { resolveDestinationFolder } from "./folder.js";
 import { resolveReservationTarget } from "./reservation.js";
 
@@ -787,28 +787,24 @@ export function formatUploadResult(
   const warnings = result.warnings ?? result.sanitiser_warnings ?? [];
 
   if (shouldOutputJson(opts)) {
-    return JSON.stringify(
-      {
-        data: {
-          id: result.page_id,
-          title: result.title,
-          url: result.url,
-          full_url: fullUrl,
-          kind: result.kind,
-          mode: result.mode,
-          visibility: result.visibility,
-          was_reupload: result.was_reupload ?? false,
-          version: result.version,
-          scripts_will_run: result.scripts_will_run,
-          external_resource_hosts: result.external_resource_hosts,
-          warnings,
-          ...(result.same_title_pages ? { same_title_pages: result.same_title_pages } : {}),
-          ...(result.skipped ? { skipped: result.skipped } : {}),
-        },
+    return toJson({
+      data: {
+        id: result.page_id,
+        title: result.title,
+        url: result.url,
+        full_url: fullUrl,
+        kind: result.kind,
+        mode: result.mode,
+        visibility: result.visibility,
+        was_reupload: result.was_reupload ?? false,
+        version: result.version,
+        scripts_will_run: result.scripts_will_run,
+        external_resource_hosts: result.external_resource_hosts,
+        warnings,
+        ...(result.same_title_pages ? { same_title_pages: result.same_title_pages } : {}),
+        ...(result.skipped ? { skipped: result.skipped } : {}),
       },
-      null,
-      2,
-    );
+    });
   }
   if (warnings.length) {
     console.error(
@@ -823,14 +819,15 @@ export function formatUploadResult(
       ].join("\n"),
     );
   }
+  const { page_id, mode, version } = plainAll(result);
   return [
     plain(result.title),
     `  ${plain(fullUrl)}`,
-    `  ID: ${result.page_id}`,
+    `  ID: ${page_id}`,
     // #383: the effective mode comes from the server, so a page that took the
     // account default (or kept its mode on a re-upload) says which it got.
-    ...(result.mode ? [`  Mode: ${result.mode}`] : []),
-    ...(result.version !== undefined ? [`  Version: ${result.version}`] : []),
+    ...(mode ? [`  Mode: ${mode}`] : []),
+    ...(version !== undefined ? [`  Version: ${version}`] : []),
   ].join("\n");
 }
 
@@ -843,7 +840,7 @@ export function reportSkipped(skipped: SkippedFile[], opts: { json?: boolean }):
   console.error(
     `Skipped ${skipped.length} file${skipped.length === 1 ? "" : "s"}: ${skipped
       .slice(0, 10)
-      .map((f) => `${f.path} (${f.reason})`)
+      .map((f) => plain(`${f.path} (${f.reason})`))
       .join(", ")}${skipped.length > 10 ? "…" : ""}`,
   );
 }
@@ -924,7 +921,7 @@ export async function uploadCommand(
       : undefined;
 
     const useSpinner = isTTY() && !shouldOutputJson(opts);
-    const spinner = useSpinner ? ora(replacing ? "Updating..." : "Uploading...").start() : null;
+    const spinner = useSpinner ? startSpinner(replacing ? "Updating..." : "Uploading...") : null;
 
     try {
       const pipelineOpts = {

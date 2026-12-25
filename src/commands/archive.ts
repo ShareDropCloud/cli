@@ -1,6 +1,5 @@
 import { createReadStream, statSync } from "node:fs";
 import { basename, resolve as resolvePath } from "node:path";
-import ora from "ora";
 import {
   SharedropApiClient,
   SharedropApiError,
@@ -11,7 +10,8 @@ import {
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { resolveWorkspace, staleDefaultHint, type WorkspaceChoice } from "../auth/workspace.js";
 import { requireAuth, handleError } from "../output/errors.js";
-import { isTTY, shouldOutputJson } from "../output/format.js";
+import { isTTY, plain, shouldOutputJson, toJson } from "../output/format.js";
+import { startSpinner } from "../output/spinner.js";
 import { resolveDestinationFolder } from "./folder.js";
 import {
   defaultTitle,
@@ -362,7 +362,7 @@ export async function archiveCommand(
 
     const useProgress = isTTY() && !shouldOutputJson(opts);
     const spinner =
-      useProgress && plan.transport === "single" ? ora("Uploading...").start() : null;
+      useProgress && plan.transport === "single" ? startSpinner("Uploading...") : null;
 
     try {
       const io: ArchiveTransport = {
@@ -433,7 +433,10 @@ export async function archiveCommand(
           if (!useProgress || plan.transport !== "multipart") return;
           const uploaded = Math.min(done * plan.part_size_bytes, size);
           process.stderr.write(
-            `\rUploading part ${done}/${total} (${formatArchiveSize(uploaded)} / ${formatArchiveSize(size)})`,
+            "\r" +
+              plain(
+                `Uploading part ${done}/${total} (${formatArchiveSize(uploaded)} / ${formatArchiveSize(size)})`,
+              ),
           );
         },
       };
@@ -456,17 +459,13 @@ export async function archiveCommand(
 
       if (shouldOutputJson(opts)) {
         console.log(
-          JSON.stringify(
-            {
-              data: {
-                id: result.page_id,
-                size_bytes: size,
-                ...(result.download_url ? { download_url: result.download_url } : {}),
-              },
+          toJson({
+            data: {
+              id: result.page_id,
+              size_bytes: size,
+              ...(result.download_url ? { download_url: result.download_url } : {}),
             },
-            null,
-            2,
-          ),
+          }),
         );
       } else {
         console.log(
@@ -475,7 +474,9 @@ export async function archiveCommand(
             `  ID: ${result.page_id}`,
             `  Size: ${formatArchiveSize(size)}`,
             `  Download with: sharedrop download ${result.page_id}`,
-          ].join("\n"),
+          ]
+            .map(plain)
+            .join("\n"),
         );
       }
     } catch (err) {

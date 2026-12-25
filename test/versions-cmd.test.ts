@@ -221,6 +221,21 @@ describe("#418 sharedrop download --version", () => {
     });
   });
 
+  it("prints a server file name without its control characters (#487)", async () => {
+    stubFetch(
+      () =>
+        new Response("x", {
+          headers: { "content-disposition": 'attachment; filename="a\x1b[2J\x9b1Gb.pdf"' },
+        }),
+    );
+    vi.mocked(createWriteStream).mockReturnValue(collector().sink as never);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await withTTY(true, () => downloadCommand("abc234", { version: "2" }, {}));
+    const out = String(log.mock.calls[0][0]);
+    expect(out).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
+    expect(out).toBe("Downloaded abc234 version 2 → a[2J1Gb.pdf (12 bytes)");
+  });
+
   it("a server file name never escapes the current folder", async () => {
     stubFetch(
       () =>

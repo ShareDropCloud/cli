@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import { SharedropApiError } from "../client/api-client.js";
 import type { AuthResult } from "../auth/resolve.js";
-import { plain, shouldOutputJson, type FormatOptions } from "./format.js";
+import { plain, plainAll, shouldOutputJson, toJson, type FormatOptions } from "./format.js";
 import type { BillingErrorEnvelope } from "../client/types.js";
 
 export const EXIT_CODES = {
@@ -111,13 +111,6 @@ function renderEnvelope(env: BillingErrorEnvelope["error"]): string {
   return [headline, costLine, upgradeLine].join("\n");
 }
 
-/** #486: the envelope with control characters dropped from every text field the server sent. */
-function plainEnvelope(env: BillingErrorEnvelope["error"]): BillingErrorEnvelope["error"] {
-  return JSON.parse(JSON.stringify(env), (_key, value) =>
-    typeof value === "string" ? plain(value) : value,
-  );
-}
-
 /** `hint` is one extra text-mode line after an API error (never in --json). */
 export function handleError(error: unknown, opts: FormatOptions, hint?: string): never {
   if (error instanceof SharedropApiError) {
@@ -147,35 +140,31 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
     if (error.envelope) {
       if (shouldOutputJson(opts)) {
         // --json mode: emit envelope verbatim under `error` key per D-20.
-        console.error(JSON.stringify({ error: error.envelope }, null, 2));
+        console.error(toJson({ error: error.envelope }));
       } else {
-        console.error(renderEnvelope(plainEnvelope(error.envelope)));
+        console.error(renderEnvelope(plainAll(error.envelope)));
       }
     } else if (shouldOutputJson(opts)) {
       console.error(
-        JSON.stringify(
-          {
-            error: {
-              code: error.code,
-              message: error.message,
-              ...(error.response?.downloadUrl
-                ? { download_url: error.response.downloadUrl }
-                : {}),
-              ...(error.response?.reason ? { reason: error.response.reason } : {}),
-              ...(error.response?.requestId
-                ? { request_id: error.response.requestId }
-                : {}),
-              ...(error.response?.retryable !== undefined
-                ? { retryable: error.response.retryable }
-                : {}),
-              ...(retryAfterSeconds !== undefined
-                ? { retry_after_seconds: retryAfterSeconds }
-                : {}),
-            },
+        toJson({
+          error: {
+            code: error.code,
+            message: error.message,
+            ...(error.response?.downloadUrl
+              ? { download_url: error.response.downloadUrl }
+              : {}),
+            ...(error.response?.reason ? { reason: error.response.reason } : {}),
+            ...(error.response?.requestId
+              ? { request_id: error.response.requestId }
+              : {}),
+            ...(error.response?.retryable !== undefined
+              ? { retryable: error.response.retryable }
+              : {}),
+            ...(retryAfterSeconds !== undefined
+              ? { retry_after_seconds: retryAfterSeconds }
+              : {}),
           },
-          null,
-          2,
-        ),
+        }),
       );
     } else {
       console.error(chalk.red(`Error: ${plain(error.message)}`));
@@ -199,7 +188,7 @@ export function handleError(error: unknown, opts: FormatOptions, hint?: string):
 
   const message = error instanceof Error ? error.message : String(error);
   if (shouldOutputJson(opts)) {
-    console.error(JSON.stringify({ error: { code: "UNKNOWN", message } }, null, 2));
+    console.error(toJson({ error: { code: "UNKNOWN", message } }));
   } else {
     console.error(chalk.red(`Error: ${plain(message)}`));
   }

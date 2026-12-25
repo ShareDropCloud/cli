@@ -1,6 +1,6 @@
 // #486: error text supplied by a server is printed without terminal control
 // codes, so it cannot clear the screen, forge a success line or plant a link.
-// JSON output keeps the text, escaped by JSON.stringify.
+// JSON output keeps the text, with every control character escaped (#487).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SharedropApiError } from "../src/client/api-client.js";
@@ -81,5 +81,18 @@ describe("error output drops control characters from server text (#486)", () => 
   it("--json keeps the message for scripts", () => {
     const [out] = printed(new Error(HOSTILE), { json: true });
     expect(JSON.parse(out).error.message).toBe(HOSTILE);
+    expect(out).not.toMatch(CONTROL);
+  });
+
+  it("--json escapes C1 characters in API and billing errors (#487)", () => {
+    const api = new SharedropApiError("FAILED", HOSTILE, 500, undefined, undefined, { reason: HOSTILE });
+    const envelope = { code: "TIER_LIMIT", message: HOSTILE } as unknown as BillingErrorEnvelope["error"];
+    printed(api, { json: true });
+    printed(new SharedropApiError("TIER_LIMIT", HOSTILE, 402, envelope), { json: true });
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).not.toMatch(CONTROL);
+      expect(JSON.parse(line).error.message).toBe(HOSTILE);
+    }
   });
 });

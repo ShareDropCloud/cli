@@ -3,7 +3,7 @@ import { SharedropApiClient } from "../client/api-client.js";
 import { normalizePageRef } from "../client/page-ref.js";
 import { resolveAuth, resolveBaseUrl } from "../auth/resolve.js";
 import { requireAuth, handleError, EXIT_CODES } from "../output/errors.js";
-import { formatPage, isTTY, shouldOutputJson } from "../output/format.js";
+import { formatPage, isTTY, shouldOutputJson, toJson } from "../output/format.js";
 import {
   formatUploadResult,
   isDirectory,
@@ -89,7 +89,7 @@ export async function updateCommand(
     if (!page.id) {
       console.log(
         shouldOutputJson(opts)
-          ? JSON.stringify({ updated: true, data: page, note: DETAILS_NEED_READ }, null, 2)
+          ? toJson({ updated: true, data: page, note: DETAILS_NEED_READ })
           : `${chalk.green("Updated")}\n${chalk.dim(DETAILS_NEED_READ)}`,
       );
       return;

@@ -1,7 +1,5 @@
-import { createServer } from "node:http";
 import crypto from "node:crypto";
 import open from "open";
-import { LOGGED_IN_PAGE, LOGIN_FAILED_PAGE, RETRYING_PAGE } from "./login-pages.js";
 
 /**
  * Clerk OAuth (Authorization Code + PKCE) login for the CLI: the default
@@ -24,18 +22,17 @@ import { LOGGED_IN_PAGE, LOGIN_FAILED_PAGE, RETRYING_PAGE } from "./login-pages.
  */
 
 // #461 M4: the page scopes let the server grant this login page access. An
-// older server (or a Clerk instance without them) rejects them, so login
-// retries once with BASE_OAUTH_SCOPES only and without `resource` (R4), as
-// 1.14.0 signed in.
+// older server (or a Clerk instance without them) rejects them at registration,
+// so login retries once with BASE_OAUTH_SCOPES only and without `resource`
+// (R4), as 1.14.0 signed in.
 const OAUTH_SCOPES = "profile email offline_access pages:read pages:write";
 const BASE_OAUTH_SCOPES = "profile email offline_access";
 const PAGE_SCOPES_NOTICE =
   "This server does not offer the page scopes yet, so login continues without them.";
 
-// #476: Clerk matches the callback address exactly, port included, so a login
-// with the metadata document listens on one of the ports that document names.
-// Must equal CALLBACK_PORTS in app/oauth/cli-client.json/route.ts.
-export const CLI_CALLBACK_PORTS = [17633, 23719, 26419, 29173];
+// #480: the server's page that shows the code to paste into the terminal. Must
+// equal CLI_CODE_PATH in lib/auth/cli-sign-in.ts.
+export const CLI_CODE_PATH = "/oauth/cli-code";
 
 export interface OAuthCreds {
   access_token: string;
@@ -92,10 +89,24 @@ function isOwnHost(address: string, baseUrl: string, beside: "clerk" | "mcp"): b
 }
 
 /**
+ * #487: whether this ShareDrop server signs in at a Clerk development address:
+ * staging and local development only. Every Clerk development app shares that
+ * suffix, so from any other server it proves nothing.
+ */
+function usesDevSignIn(baseUrl: string): boolean {
+  const { hostname } = new URL(baseUrl);
+  return (
+    hostname === "staging.sharedrop.cloud" ||
+    LOCAL_HOSTS.includes(hostname) ||
+    /\.(localhost|test)$/.test(hostname)
+  );
+}
+
+/**
  * #479: the server names its own sign-in addresses, so a hostile one could name
  * ShareDrop's real approval page beside its own token address and be sent the
- * code. All of them must share one origin, on the server's own hosts or at a
- * Clerk development address (staging and local servers; no real accounts).
+ * code. All of them must share one origin, on the server's own hosts or, for
+ * the servers that use one, at a Clerk development address.
  */
 function assertOwnSignIn(baseUrl: string, m: AuthServerMetadata): void {
   const origins = [m.issuer, m.authorization_endpoint, m.token_endpoint, m.registration_endpoint]
@@ -105,7 +116,8 @@ function assertOwnSignIn(baseUrl: string, m: AuthServerMetadata): void {
   const own =
     origin !== null &&
     origins.every((other) => other === origin) &&
-    (isOwnHost(origin, baseUrl, "clerk") || new URL(origin).hostname.endsWith(".clerk.accounts.dev"));
+    (isOwnHost(origin, baseUrl, "clerk") ||
+      (usesDevSignIn(baseUrl) && new URL(origin).hostname.endsWith(".clerk.accounts.dev")));
   if (!own) {
     throw new Error(
       `The sign-in addresses ${new URL(baseUrl).host} gave do not belong to it, so login stopped. Check the --url address.`,
@@ -160,15 +172,20 @@ async function discoverResource(baseUrl: string): Promise<string> {
   return resource;
 }
 
+interface PublishedClient {
+  clientId: string;
+  redirectUris: unknown;
+}
+
 /**
- * #476: the client id in the metadata document the server publishes for this
- * CLI, which must be that document's own address: a server may not name another
- * server's document and so sign in as its client. Redirects are not followed.
+ * #476: the client the server publishes for this CLI. Its client id must be the
+ * document's own address: a server may not name another server's document and so
+ * sign in as its client. Redirects are not followed.
  * Null when there is none, which includes a server that lists support
  * (Clerk's setting) but does not serve the document yet, and a local server,
  * whose http address Clerk cannot use. Throws when the document cannot be read.
  */
-async function discoverClientId(baseUrl: string, timeoutMs: number): Promise<string | null> {
+async function discoverClient(baseUrl: string, timeoutMs: number): Promise<PublishedClient | null> {
   const url = `${new URL(baseUrl).origin}/oauth/cli-client.json`;
   const res = await fetch(url, {
     headers: { Accept: "application/json" },
@@ -177,8 +194,8 @@ async function discoverClientId(baseUrl: string, timeoutMs: number): Promise<str
   });
   if (res.status === 404 || (res.status >= 300 && res.status < 400)) return null;
   if (!res.ok) throw new Error(`Client metadata document failed (${res.status}).`);
-  const { client_id } = (await res.json()) as { client_id?: unknown };
-  return client_id === url && url.startsWith("https://") ? url : null;
+  const { client_id, redirect_uris } = (await res.json()) as { client_id?: unknown; redirect_uris?: unknown };
+  return client_id === url && url.startsWith("https://") ? { clientId: url, redirectUris: redirect_uris } : null;
 }
 
 async function registerClient(
@@ -244,26 +261,99 @@ function credsFromTokenResponse(
   };
 }
 
+/** Asks the person for one line; null when they cancel. The answer is never logged. */
+export type AskForCode = (message: string) => Promise<string | null>;
+
 /**
- * Run the interactive browser login. Binds a loopback callback server on the
- * first free fixed port, opens the Clerk consent flow, and exchanges the
- * returned code (with the PKCE verifier) for tokens. Without a client metadata
- * document it binds an ephemeral port instead and registers a client pinned to
- * that exact redirect URI.
+ * #480: what the server's code page shows (cliSignInCode in
+ * lib/auth/cli-sign-in.ts): the code, our state and the host that replied, each
+ * run through encodeURIComponent and joined by "#" (decoded here). Null for
+ * any other text.
  */
-export async function oauthLogin(baseUrl: string, documentTimeoutMs = 5_000): Promise<OAuthCreds> {
+function parsePastedCode(text: string): { code: string; state: string; issuerHost: string } | null {
+  const parts = text.trim().split("#");
+  if (parts.length > 3) return null;
+  try {
+    const [code, state, issuerHost = ""] = parts.map(decodeURIComponent);
+    return code && state ? { code, state, issuerHost } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How often a partly copied or refused code is asked for again. */
+const MAX_CODE_RETRIES = 3;
+/** Token endpoint errors (RFC 6749 5.2) that a badly copied code can cause. */
+const BAD_CODE_ERRORS = ["invalid_grant", "invalid_request"];
+
+/** Ask until the pasted text answers this login, then exchange the code in it. */
+async function redeemPastedCode(
+  askForCode: AskForCode,
+  state: string,
+  tokenEndpoint: string,
+  redeem: (code: string) => Promise<TokenResponse>,
+): Promise<TokenResponse> {
+  const { host } = new URL(tokenEndpoint);
+  let message = "Approve access in your browser, then paste the code it shows here: ";
+  let retries = 0;
+  for (;;) {
+    const pasted = await askForCode(message);
+    if (pasted === null) throw new Error("Login cancelled. Run `sharedrop login` to try again.");
+    const reply = parsePastedCode(pasted);
+    // #461 R4: only a reply carrying our state may act on anything.
+    if (reply?.state !== state) {
+      message = "That is not the code for this login. Copy it from the browser page again and paste it here, or press Ctrl+C and run sharedrop login again: ";
+      continue;
+    }
+    // #479: RFC 9207. A hostile approval page can forward the browser to the
+    // real one, so the reply must say who sent it, and that must be who we
+    // asked (assertOwnSignIn holds the issuer and token address to one
+    // origin). Clerk always says; never let the server excuse a reply. A
+    // missing or cut off host is a partly copied code, which is sent nowhere.
+    if (!host.startsWith(reply.issuerHost)) {
+      throw new Error("The code came from another sign-in service, so login stopped. Check the --url address.");
+    }
+    const tok = reply.issuerHost === host ? await redeem(reply.code) : null;
+    if (tok && !BAD_CODE_ERRORS.includes(tok.error ?? "")) return tok;
+    if (retries === MAX_CODE_RETRIES) {
+      if (tok) return tok;
+      throw new Error("The pasted code was not complete, so login stopped. Run `sharedrop login` to try again.");
+    }
+    retries += 1;
+    message = "That code did not work. Copy the whole code from the browser page and paste it here, or press Ctrl+C and run sharedrop login again: ";
+  }
+}
+
+/**
+ * Run the interactive browser login: open the Clerk consent flow, let the person
+ * paste the code the server's own page shows them, and exchange it (with the
+ * PKCE verifier) for tokens. #480: nothing listens on a local port, where
+ * another account on this computer could collect the code. Without a client
+ * metadata document it registers a client pinned to that same page.
+ */
+export async function oauthLogin(
+  baseUrl: string,
+  askForCode: AskForCode,
+  documentTimeoutMs = 5_000,
+): Promise<OAuthCreds> {
   const meta = await discover(baseUrl);
-  let documentClientId: string | null = null;
+  const redirectUri = `${new URL(baseUrl).origin}${CLI_CODE_PATH}`;
+  let published: PublishedClient | null = null;
   let documentUnreadable = false;
   if (meta.client_id_metadata_document_supported) {
     try {
-      documentClientId = await discoverClientId(baseUrl, documentTimeoutMs);
+      published = await discoverClient(baseUrl, documentTimeoutMs);
     } catch {
       documentUnreadable = true;
     }
   }
+  if (published && !(Array.isArray(published.redirectUris) && published.redirectUris.includes(redirectUri))) {
+    throw new Error(
+      "This server does not support the browser sign-in this version of the CLI uses. Use --token with an API key instead.",
+    );
+  }
   const registrationEndpoint = meta.registration_endpoint ?? "";
-  if (!documentClientId && !registrationEndpoint) {
+  if (!published && !registrationEndpoint) {
     throw new Error(
       documentUnreadable
         ? "This server's sign-in file could not be read. Try again, or use --token with an API key instead."
@@ -272,188 +362,51 @@ export async function oauthLogin(baseUrl: string, documentTimeoutMs = 5_000): Pr
   }
   let resource: string | undefined = await discoverResource(baseUrl);
   let scopes = OAUTH_SCOPES;
-  const dropPageScopes = () => {
+
+  let clientId = published?.clientId ?? (await registerClient(registrationEndpoint, redirectUri, scopes));
+  if (clientId === null) {
     scopes = BASE_OAUTH_SCOPES;
     resource = undefined;
     console.error(PAGE_SCOPES_NOTICE);
-  };
+    clientId = await registerClient(registrationEndpoint, redirectUri, scopes);
+  }
+  if (!clientId) throw new Error("OAuth client registration failed (400).");
 
   const verifier = b64url(crypto.randomBytes(32));
   const challenge = b64url(crypto.createHash("sha256").update(verifier).digest());
-  const newState = () => b64url(crypto.randomBytes(16));
-  let state = newState();
+  const state = b64url(crypto.randomBytes(16));
+  void open(
+    `${meta.authorization_endpoint}?response_type=code` +
+      `&client_id=${encodeURIComponent(clientId)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+      `&scope=${encodeURIComponent(scopes)}` +
+      (resource ? `&resource=${encodeURIComponent(resource)}` : "") +
+      `&code_challenge=${challenge}&code_challenge_method=S256` +
+      `&state=${state}`,
+  );
 
-  return new Promise<OAuthCreds>((resolve, reject) => {
-    let settled = false;
-    const settle = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      fn();
-    };
-
-    // The first final reply with our state wins; any later one is refused.
-    let answered = false;
-    const server = createServer((req, res) => {
-      const refuse = () => {
-        res.writeHead(400, { Connection: "close" });
-        res.end();
-      };
-      let u: URL;
-      try {
-        u = new URL(req.url ?? "/", "http://127.0.0.1");
-      } catch {
-        return refuse();
-      }
-      if (!u.pathname.startsWith("/callback")) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      const code = u.searchParams.get("code");
-      const err = u.searchParams.get("error");
-      const returnedState = u.searchParams.get("state");
-
-      const done = (html: string, after: () => void) => {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" });
-        res.end(html);
-        after();
-      };
-      const fail = (message: string) =>
-        done(LOGIN_FAILED_PAGE, () => settle(() => reject(new Error(message))));
-
-      // #461 R4: only a callback carrying our state may act on anything,
-      // an error included. Any other request leaves the login waiting.
-      if (answered || returnedState !== state) return refuse();
-      // #461: an older server refuses the page scopes at authorize; retry once
-      // without them in a new browser tab.
-      if (err === "invalid_scope" && scopes === OAUTH_SCOPES) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" });
-        res.end(RETRYING_PAGE);
-        dropPageScopes();
-        // A repeat of this reply must not count as the retry's answer.
-        state = newState();
-        openAuthorize();
-        return;
-      }
-      if (!err && !code) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      answered = true;
-      server.close();
-      // #478: Deny on the approval page comes back as access_denied.
-      if (err === "access_denied") {
-        return fail("Access was denied in the browser. Run `sharedrop login` to try again.");
-      }
-      if (err || !code) return fail(err || "Login failed.");
-      // #479: RFC 9207. A hostile approval page can forward the browser to the
-      // real one, so the reply must say who sent it, and that must be who we
-      // asked (assertOwnSignIn holds the issuer and token address to one
-      // origin). Clerk always says; never let the server excuse a reply.
-      const senders = u.searchParams.getAll("iss");
-      if (senders.length === 0) {
-        return fail("The reply did not say which sign-in service sent it, so login stopped. Check the --url address.");
-      }
-      const { origin } = new URL(meta.token_endpoint);
-      if (senders.some((iss) => !URL.canParse(iss) || new URL(iss).origin !== origin)) {
-        return fail("The reply came from another sign-in service, so login stopped. Check the --url address.");
-      }
-
-      // Exchange the code (public client: client_id + PKCE verifier, no secret).
-      fetch(meta.token_endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          redirect_uri: redirectUri,
-          client_id: clientId,
-          code_verifier: verifier,
-          ...(resource ? { resource } : {}),
-        }),
-      })
-        .then((r) => r.json() as Promise<TokenResponse>)
-        .then((tok) => {
-          const creds = credsFromTokenResponse(tok, {
-            token_endpoint: meta.token_endpoint,
-            client_id: clientId,
-            issuer: meta.issuer,
-            server: new URL(baseUrl).origin,
-            resource,
-          });
-          done(LOGGED_IN_PAGE, () => settle(() => resolve(creds)));
-        })
-        .catch((e) => fail(e instanceof Error ? e.message : "Token exchange failed."));
+  const tok = await redeemPastedCode(askForCode, state, meta.token_endpoint, async (code) => {
+    // Exchange the code (public client: client_id + PKCE verifier, no secret).
+    const res = await fetch(meta.token_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: verifier,
+        ...(resource ? { resource } : {}),
+      }),
     });
-
-    let redirectUri = "";
-    let clientId = "";
-    const openAuthorize = () => {
-      const authorizeUrl =
-        `${meta.authorization_endpoint}?response_type=code` +
-        `&client_id=${encodeURIComponent(clientId)}` +
-        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&scope=${encodeURIComponent(scopes)}` +
-        (resource ? `&resource=${encodeURIComponent(resource)}` : "") +
-        `&code_challenge=${challenge}&code_challenge_method=S256` +
-        `&state=${state}`;
-      void open(authorizeUrl);
-    };
-
-    // Port 0 asks for any free port; a registered client may use any.
-    const ports = documentClientId ? [...CLI_CALLBACK_PORTS] : [0];
-    const listenOnNext = () => server.listen(ports.shift(), "127.0.0.1");
-    server.on("error", (e: NodeJS.ErrnoException) => {
-      // Windows reports a port another program has reserved as EACCES.
-      const busy = e.code === "EADDRINUSE" || e.code === "EACCES";
-      if (busy && ports.length > 0) return void listenOnNext();
-      settle(() =>
-        reject(
-          busy && documentClientId
-            ? new Error(
-                `Login needs one of these local ports and all of them are in use: ${CLI_CALLBACK_PORTS.join(", ")}. ` +
-                  "Close a program using one of them and try again, or use --token with an API key instead.",
-              )
-            : e,
-        ),
-      );
-    });
-    server.on("listening", () => {
-      const addr = server.address();
-      if (!addr || typeof addr === "string") {
-        server.close();
-        settle(() => reject(new Error("Failed to start callback server.")));
-        return;
-      }
-      redirectUri = `http://127.0.0.1:${addr.port}/callback`;
-      if (documentClientId) {
-        clientId = documentClientId;
-        openAuthorize();
-        return;
-      }
-      registerClient(registrationEndpoint, redirectUri, scopes)
-        .then(async (id) => {
-          if (id === null) {
-            dropPageScopes();
-            id = await registerClient(registrationEndpoint, redirectUri, scopes);
-          }
-          if (!id) throw new Error("OAuth client registration failed (400).");
-          clientId = id;
-          openAuthorize();
-        })
-        .catch((e) => {
-          server.close();
-          settle(() => reject(e instanceof Error ? e : new Error("Client registration failed.")));
-        });
-    });
-    listenOnNext();
-
-    const timer = setTimeout(() => {
-      server.close();
-      settle(() => reject(new Error("Login timed out. Please try again.")));
-    }, 180_000);
-    timer.unref?.();
+    return (await res.json()) as TokenResponse;
+  });
+  return credsFromTokenResponse(tok, {
+    token_endpoint: meta.token_endpoint,
+    client_id: clientId,
+    issuer: meta.issuer,
+    server: new URL(baseUrl).origin,
+    resource,
   });
 }
 

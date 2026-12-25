@@ -77,6 +77,23 @@ describe("downloadCommand: kind-aware download", () => {
     expect(log).toHaveBeenCalled();
   });
 
+  it("prints an archive title without its control characters (#487)", async () => {
+    vi.spyOn(SharedropApiClient.prototype, "getPage").mockResolvedValue({
+      id: "p_arc_id",
+      title: "back\x1b[2K\x9b1Gup.zip",
+      kind: "archive",
+    } as never);
+    vi.spyOn(SharedropApiClient.prototype, "openArchiveDownload").mockResolvedValue(
+      new Response("rawbytes", { status: 200 }),
+    );
+    vi.mocked(createWriteStream).mockReturnValue(collector().sink as never);
+    const log = silenceLog();
+
+    await downloadCommand("backup-slug", {}, {});
+
+    expect(log).toHaveBeenCalledWith("Downloaded backup-slug → back[2K1Gup.zip (8 bytes)");
+  });
+
   it("B: archive with a non-filename-like title falls back to the bare ref (no .zip)", async () => {
     vi.spyOn(SharedropApiClient.prototype, "getPage").mockResolvedValue({
       id: "p_arc_id",
