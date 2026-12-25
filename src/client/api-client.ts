@@ -9,6 +9,7 @@ import type {
   Workspace,
   SharedPage,
 } from "./types.js";
+import { cliVersion, noteLatestVersion, UPGRADE_COMMAND } from "./version.js";
 
 /**
  * Billing-error codes that carry a `BillingErrorEnvelope` payload (Phase 12).
@@ -81,6 +82,31 @@ function errorResponseDetails(res: Response, body: unknown): SharedropApiErrorRe
       ? { retryAfterMs: parseRetryAfterMs(res.headers?.get?.("retry-after") ?? null) }
       : {}),
   };
+}
+
+/**
+ * #490: every request to the Sharedrop API goes through here. It names this
+ * CLI's version, keeps the latest version the server names, and turns a 426
+ * (this CLI is too old) into one clear error. Byte transfers at a signed
+ * address do not use it.
+ */
+async function apiFetch(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...(init.headers as Record<string, string>), "X-Sharedrop-Cli": cliVersion() },
+  });
+  if (res.status === 426) {
+    // Never the server's text: it could name a command of its own to run.
+    throw new SharedropApiError(
+      "CLI_UPGRADE_REQUIRED",
+      `This version of the sharedrop CLI is too old. Upgrade with: ${UPGRADE_COMMAND}`,
+      426,
+    );
+  }
+  // A download that redirects to storage names none; keep the one already seen.
+  const latest = res.headers?.get?.("x-sharedrop-cli-latest");
+  if (latest) noteLatestVersion(latest);
+  return res;
 }
 
 /**
@@ -432,7 +458,7 @@ export class SharedropApiClient {
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const url = `${this.baseUrl}${path}`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       ...options,
       signal: jsonRequestSignal(options.signal),
       headers: {
@@ -464,7 +490,7 @@ export class SharedropApiClient {
 
   private async requestList<T>(path: string): Promise<{ data: T[]; pagination: V1Pagination }> {
     const url = `${this.baseUrl}${path}`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       signal: jsonRequestSignal(),
       headers: { "Authorization": `Bearer ${this.apiKey}` },
     });
@@ -493,7 +519,7 @@ export class SharedropApiClient {
 
   private async requestVoid(path: string, options: RequestInit = {}): Promise<void> {
     const url = `${this.baseUrl}${path}`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       ...options,
       signal: jsonRequestSignal(options.signal),
       headers: {
@@ -560,7 +586,7 @@ export class SharedropApiClient {
    * exit code.
    */
   async downloadPage(pageId: string): Promise<Buffer> {
-    const res = await fetch(`${this.baseUrl}/api/v1/pages/${pageId}/download`, {
+    const res = await apiFetch(`${this.baseUrl}/api/v1/pages/${pageId}/download`, {
       headers: { "Authorization": `Bearer ${this.apiKey}` },
     });
 
@@ -594,7 +620,7 @@ export class SharedropApiClient {
    * Errors are decoded from the JSON body exactly as before.
    */
   async openArchiveDownload(pageId: string): Promise<Response> {
-    const res = await fetch(`${this.baseUrl}/api/archives/${pageId}/download`, {
+    const res = await apiFetch(`${this.baseUrl}/api/archives/${pageId}/download`, {
       headers: { "Authorization": `Bearer ${this.apiKey}` },
     });
 
@@ -663,7 +689,7 @@ export class SharedropApiClient {
    * is never buffered in memory. Errors are the v1 envelope.
    */
   async openVersionDownload(pageId: string, version: string): Promise<Response> {
-    const res = await fetch(
+    const res = await apiFetch(
       `${this.baseUrl}/api/v1/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(version)}/download`,
       { headers: { "Authorization": `Bearer ${this.apiKey}` } },
     );
@@ -702,7 +728,7 @@ export class SharedropApiClient {
    * and answers 404 (often with an HTML page), so that maps to a clear message.
    */
   async listWorkspaces(): Promise<{ workspaces: Workspace[] }> {
-    const res = await fetch(`${this.baseUrl}/api/v1/workspaces`, {
+    const res = await apiFetch(`${this.baseUrl}/api/v1/workspaces`, {
       signal: jsonRequestSignal(),
       headers: { "Authorization": `Bearer ${this.apiKey}` },
     });
@@ -854,7 +880,7 @@ export class SharedropApiClient {
 
   async signUpload(params: SignUploadParams): Promise<SignUploadResponse> {
     const url = `${this.baseUrl}/api/upload/sign`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -948,7 +974,7 @@ export class SharedropApiClient {
     params: FinalizeUploadParams,
   ): Promise<FinalizeUploadResponse> {
     const url = `${this.baseUrl}/api/upload/finalize`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1040,7 +1066,7 @@ export class SharedropApiClient {
 
   async signBundle(params: SignBundleParams): Promise<SignBundleResponse> {
     const url = `${this.baseUrl}/api/upload/bundle/sign`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1057,7 +1083,7 @@ export class SharedropApiClient {
     params: FinalizeBundleParams,
   ): Promise<FinalizeBundleResponse> {
     const url = `${this.baseUrl}/api/upload/bundle/finalize`;
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1094,7 +1120,7 @@ export class SharedropApiClient {
     params: LintUploadParams | LintBundleParams,
     fallbackCode: string,
   ): Promise<LintResponse> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await apiFetch(`${this.baseUrl}${path}`, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1157,7 +1183,7 @@ export class SharedropApiClient {
   }
 
   async createArchive(params: ArchiveCreateParams): Promise<ArchiveCreatePlan> {
-    const res = await fetch(`${this.baseUrl}/api/archives/create`, {
+    const res = await apiFetch(`${this.baseUrl}/api/archives/create`, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1174,7 +1200,7 @@ export class SharedropApiClient {
     signPartsUrl: string,
     partNumbers?: number[],
   ): Promise<ArchiveSignPartsResult> {
-    const res = await fetch(signPartsUrl, {
+    const res = await apiFetch(signPartsUrl, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1234,7 +1260,7 @@ export class SharedropApiClient {
     completeUrl: string,
     parts: Array<{ part_number: number; etag: string }>,
   ): Promise<ArchiveCompleteResult> {
-    const res = await fetch(completeUrl, {
+    const res = await apiFetch(completeUrl, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: {
@@ -1248,7 +1274,7 @@ export class SharedropApiClient {
   }
 
   async abortArchive(abortUrl: string): Promise<void> {
-    const res = await fetch(abortUrl, {
+    const res = await apiFetch(abortUrl, {
       method: "POST",
       signal: jsonRequestSignal(),
       headers: { "Authorization": `Bearer ${this.apiKey}` },
@@ -1271,7 +1297,7 @@ export class SharedropApiClient {
     body: unknown | undefined,
     fallbackCode: string,
   ): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await apiFetch(`${this.baseUrl}${path}`, {
       method,
       signal: jsonRequestSignal(),
       headers: {
@@ -1358,7 +1384,7 @@ export class SharedropApiClient {
     force: boolean,
   ): Promise<{ success: boolean; pages: number; folders: number }> {
     const qs = force ? "?force=true" : "";
-    const res = await fetch(`${this.baseUrl}/api/folders/${id}${qs}`, {
+    const res = await apiFetch(`${this.baseUrl}/api/folders/${id}${qs}`, {
       method: "DELETE",
       signal: jsonRequestSignal(),
       headers: { "Authorization": `Bearer ${this.apiKey}` },

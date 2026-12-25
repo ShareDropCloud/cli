@@ -37,6 +37,7 @@ import {
   linkPeopleCommand,
   linkRevokeCommand,
 } from "./commands/link.js";
+import { printUpgradeNotice } from "./output/upgrade-notice.js";
 
 const program = new Command()
   .name("sharedrop")
@@ -46,7 +47,8 @@ const program = new Command()
   // program keeps -V, and a --version before any command is handled below.
   .version(__CLI_VERSION__, "-V", "output the version number (or --version)")
   .option("--url <url>", "Target base URL; overrides SHAREDROP_URL (a saved login only works with its own server)")
-  .option("--token <token>", "API token; overrides SHAREDROP_TOKEN and the saved login");
+  .option("--token <token>", "API token; overrides SHAREDROP_TOKEN and the saved login")
+  .option("--verbose", "Show the upgrade notice even when the output is not a terminal");
 
 program
   .command("upload <path>")
@@ -372,6 +374,7 @@ function hasLeadingVersionFlag(args: string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--version") return true;
+    if (arg === "--verbose") continue;
     if (arg === "--url" || arg === "--token") i++;
     else if (!arg.startsWith("--url=") && !arg.startsWith("--token=")) return false;
   }
@@ -382,5 +385,11 @@ if (hasLeadingVersionFlag(process.argv.slice(2))) {
   console.log(__CLI_VERSION__);
   process.exit(0);
 }
+
+// #490: commands end through process.exit in several places, so the notice
+// waits for the exit itself. --json belongs to each command, so it is read here.
+process.once("exit", () =>
+  printUpgradeNotice({ json: process.argv.includes("--json"), verbose: program.opts().verbose }),
+);
 
 program.parse();
