@@ -189,3 +189,71 @@ describe("updateCommand re-upload output (#383)", () => {
     expect(data.warnings).toEqual(FINALIZE_NEW_PAGE.warnings);
   });
 });
+
+// #481: a credential without pages:read gets back only the fields it sent.
+describe("updateCommand with a reply that holds only the sent fields (#481)", () => {
+  let stdout: ReturnType<typeof vi.spyOn>;
+  let stderr: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+    stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const out = () => stdout.mock.calls.map((c) => String(c[0])).join("\n");
+  const err = () => stderr.mock.calls.map((c) => String(c[0])).join("\n");
+
+  it("JSON output says the update was applied and that details need pages:read", async () => {
+    vi.spyOn(SharedropApiClient.prototype, "updatePage").mockResolvedValue({ title: "New" } as never);
+    await updateCommand("weekly", undefined, { title: "New", json: true }, {});
+    expect(JSON.parse(out())).toEqual({
+      updated: true,
+      data: { title: "New" },
+      note: "Page details need the pages:read permission.",
+    });
+  });
+
+  it("plain output says the update was applied and that details need pages:read", async () => {
+    vi.spyOn(SharedropApiClient.prototype, "updatePage").mockResolvedValue({ title: "New" } as never);
+    const prev = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+      await updateCommand("weekly", undefined, { title: "New" }, {});
+    } finally {
+      if (prev) Object.defineProperty(process.stdout, "isTTY", prev);
+      else delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+    expect(out()).toContain("Updated");
+    expect(out()).toContain("Page details need the pages:read permission.");
+  });
+
+  it("update <file> --slug keeps the upload result and says the new details need pages:read", async () => {
+    const routed = routedFetch({
+      "POST /api/upload/sign": () => jsonResponse(200, SIGN_RESPONSE),
+      "PUT /01HXXXEXAMPLEULID": () => jsonResponse(200, {}),
+      "POST /api/upload/finalize": () => jsonResponse(200, finalizeReupload(2)),
+    });
+    vi.stubGlobal("fetch", vi.fn(routed.fn));
+    vi.spyOn(SharedropApiClient.prototype, "updatePage").mockResolvedValue({ slug: "q3-report" } as never);
+
+    await updateCommand(
+      FINALIZE_NEW_PAGE.page_id,
+      writeTmpFile("q3.html", "<h1>Q3</h1>"),
+      { json: true, slug: "q3-report" },
+      {},
+    );
+
+    const data = JSON.parse(out()).data;
+    expect(data.id).toBe(FINALIZE_NEW_PAGE.page_id);
+    expect(data.version).toBe(2);
+    expect(err()).toContain("The new address and visibility are not shown: page details need the pages:read permission.");
+  });
+});

@@ -13,6 +13,9 @@ import {
   type UploadResult,
 } from "./upload.js";
 
+// #481: a credential without pages:read gets back only the fields it sent.
+const DETAILS_NEED_READ = "Page details need the pages:read permission.";
+
 export async function updateCommand(
   id: string,
   file: string | undefined,
@@ -55,12 +58,16 @@ export async function updateCommand(
           ...(opts.slug ? { slug: opts.slug } : {}),
           ...(opts.visibility ? { visibility: opts.visibility } : {}),
         });
-        result = {
-          ...result,
-          url: page.url,
-          full_url: page.full_url,
-          visibility: page.visibility,
-        };
+        if (page.id) {
+          result = {
+            ...result,
+            url: page.url,
+            full_url: page.full_url,
+            visibility: page.visibility,
+          };
+        } else {
+          console.error("The new address and visibility are not shown: page details need the pages:read permission.");
+        }
       }
 
       // #383: print the re-upload result (version, warnings and all), the same
@@ -78,6 +85,15 @@ export async function updateCommand(
     if (opts.slug) updates.slug = opts.slug;
     if (opts.visibility) updates.visibility = opts.visibility;
     const page = await client.updatePage(ref, updates);
+
+    if (!page.id) {
+      console.log(
+        shouldOutputJson(opts)
+          ? JSON.stringify({ updated: true, data: page, note: DETAILS_NEED_READ }, null, 2)
+          : `${chalk.green("Updated")}\n${chalk.dim(DETAILS_NEED_READ)}`,
+      );
+      return;
+    }
 
     if (isTTY() && !shouldOutputJson(opts)) {
       console.log(chalk.green("Updated"));
