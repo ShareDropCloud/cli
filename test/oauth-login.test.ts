@@ -617,6 +617,76 @@ describe("#479 AC6: only safe addresses are used", () => {
   );
 });
 
+describe("#491 AC5: only a plain address reaches the system's browser opener", () => {
+  const AUTHORIZE = "https://clerk.server.example/oauth/authorize";
+
+  it.each([
+    ["a command substitution", "/$(calc.exe)"],
+    ["a dollar sign", "/$x"],
+    ["brackets", "/(x)"],
+    ["square brackets", "/[x]"],
+    ["a single quote", "/a'b"],
+    ["a semicolon", "/a;b"],
+    ["a pipe", "/a|b"],
+  ])("opens nothing and shows the address for %s", async (_label, added) => {
+    asMeta = { authorization_endpoint: `${AUTHORIZE}${added}` };
+    let shown = "";
+    pastes = [
+      () => {
+        shown = prompts[0].split("\n").find((line) => line.startsWith("https://")) ?? "";
+        return shownCode({ state: new URL(shown).searchParams.get("state")!, host: "clerk.server.example" });
+      },
+    ];
+
+    expect((await login(BASE)).access_token).toBe("access_marker");
+
+    expect(browser.urls).toEqual([]);
+    expect(prompts[0]).toMatch(/^Your browser was not opened/);
+    expect(shown.startsWith(new URL(`${AUTHORIZE}${added}`).href)).toBe(true);
+    expect(new URL(shown).searchParams.get("redirect_uri")).toBe(CODE_PAGE);
+  });
+
+  it("checks what the server adds after the address too", async () => {
+    prm.body = { resource: "https://server.example/$(calc.exe)'" };
+    pastes = [null];
+
+    // $ is encoded there, but brackets and quotes are not.
+    await outcome(login(BASE));
+
+    expect(browser.urls).toEqual([]);
+    expect(prompts[0]).toMatch(/^Your browser was not opened/);
+  });
+
+  it.each([
+    ["a space", "/a b", "/a%20b"],
+    ["a double quote", '/a"b', "/a%22b"],
+    ["a backtick", "/a`b", "/a%60b"],
+    ["a control character", "/a\u001b[2Jb", null],
+    ["a line break", "/a\nb", "/ab"],
+  ])("never passes on %s as sent", async (_label, added, opened) => {
+    asMeta = { authorization_endpoint: `${AUTHORIZE}${added}` };
+    pastes = [null];
+
+    await outcome(login(BASE));
+
+    expect(browser.urls.map((url) => new URL(url).pathname)).toEqual(opened ? [`/oauth/authorize${opened}`] : []);
+    expect(prompts[0].replaceAll("\n", "")).toMatch(/^[\x20-\x7e]*$/);
+  });
+
+  it("opens a normal address exactly as before, with the usual prompt", async () => {
+    await login(BASE);
+
+    const { searchParams } = new URL(browser.urls[0]);
+    expect(browser.urls).toEqual([
+      `${AUTHORIZE}?response_type=code&client_id=client_marker` +
+        `&redirect_uri=${encodeURIComponent(CODE_PAGE)}&scope=${encodeURIComponent(PAGE_SCOPES)}` +
+        `&resource=${encodeURIComponent(RESOURCE)}&code_challenge=${searchParams.get("code_challenge")}` +
+        `&code_challenge_method=S256&state=${searchParams.get("state")}`,
+    ]);
+    expect(prompts).toEqual(["Approve access in your browser, then paste the code it shows here: "]);
+  });
+});
+
 // Findings of the independent review of #476.
 describe("#476 review: the login document holds up to bad input", { timeout: 60_000 }, () => {
   const CIMD = { client_id_metadata_document_supported: true };

@@ -265,8 +265,8 @@ function credsFromTokenResponse(
 export type AskForCode = (message: string) => Promise<string | null>;
 
 /**
- * #480: what the server's code page shows (cliSignInCode in
- * lib/auth/cli-sign-in.ts): the code, our state and the host that replied, each
+ * #480: what the server's code page shows (CliCodePanel in
+ * components/auth/cli-code-panel.tsx): the code, our state and the host that replied, each
  * run through encodeURIComponent and joined by "#" (decoded here). Null for
  * any other text.
  */
@@ -281,6 +281,12 @@ function parsePastedCode(text: string): { code: string; state: string; issuerHos
   }
 }
 
+/**
+ * #491: the only addresses given to the system's browser opener, which on
+ * Windows goes through PowerShell. The server chooses most of the address.
+ */
+const PLAIN_ADDRESS = /^https:\/\/[A-Za-z0-9._~:/?&=%+-]+$/;
+
 /** How often a partly copied or refused code is asked for again. */
 const MAX_CODE_RETRIES = 3;
 /** Token endpoint errors (RFC 6749 5.2) that a badly copied code can cause. */
@@ -289,12 +295,13 @@ const BAD_CODE_ERRORS = ["invalid_grant", "invalid_request"];
 /** Ask until the pasted text answers this login, then exchange the code in it. */
 async function redeemPastedCode(
   askForCode: AskForCode,
+  firstMessage: string,
   state: string,
   tokenEndpoint: string,
   redeem: (code: string) => Promise<TokenResponse>,
 ): Promise<TokenResponse> {
   const { host } = new URL(tokenEndpoint);
-  let message = "Approve access in your browser, then paste the code it shows here: ";
+  let message = firstMessage;
   let retries = 0;
   for (;;) {
     const pasted = await askForCode(message);
@@ -375,7 +382,7 @@ export async function oauthLogin(
   const verifier = b64url(crypto.randomBytes(32));
   const challenge = b64url(crypto.createHash("sha256").update(verifier).digest());
   const state = b64url(crypto.randomBytes(16));
-  void open(
+  const address = new URL(
     `${meta.authorization_endpoint}?response_type=code` +
       `&client_id=${encodeURIComponent(clientId)}` +
       `&redirect_uri=${encodeURIComponent(redirectUri)}` +
@@ -383,9 +390,14 @@ export async function oauthLogin(
       (resource ? `&resource=${encodeURIComponent(resource)}` : "") +
       `&code_challenge=${challenge}&code_challenge_method=S256` +
       `&state=${state}`,
-  );
+  ).href;
+  const opens = PLAIN_ADDRESS.test(address);
+  if (opens) void open(address);
+  const firstMessage = opens
+    ? "Approve access in your browser, then paste the code it shows here: "
+    : `Your browser was not opened, because the address this server gave has unusual characters in it. If you trust ${new URL(baseUrl).host}, open it yourself:\n${address}\nApprove access there, then paste the code it shows here: `;
 
-  const tok = await redeemPastedCode(askForCode, state, meta.token_endpoint, async (code) => {
+  const tok = await redeemPastedCode(askForCode, firstMessage, state, meta.token_endpoint, async (code) => {
     // Exchange the code (public client: client_id + PKCE verifier, no secret).
     const res = await fetch(meta.token_endpoint, {
       method: "POST",

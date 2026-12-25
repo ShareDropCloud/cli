@@ -352,7 +352,8 @@ export interface SkippedFile {
 export interface UploadResult {
   url: string;
   full_url?: string;
-  title: string;
+  /** #491: absent when the server sends neither a title nor an address. */
+  title?: string;
   page_id: string;
   kind?: string;
   mode?: string;
@@ -378,12 +379,15 @@ function toUploadResult(
   options: PipelineOptions,
   fallbackTitle: string,
 ): UploadResult {
+  // #491: a caller without pages:read gets neither back, and a local file name
+  // is not the page's title.
+  const title = result.title ?? (result.url ? (options.title ?? fallbackTitle) : undefined);
   return {
     url: result.url,
     // #271: the server's recipient URL (branded when the owner has a live
     // custom domain) travels with the result to the formatter.
     ...(result.full_url ? { full_url: result.full_url } : {}),
-    title: result.title ?? options.title ?? fallbackTitle,
+    ...(title === undefined ? {} : { title }),
     page_id: result.page_id,
     kind: result.kind,
     mode: result.mode,
@@ -777,11 +781,15 @@ export function formatUploadResult(
   // #271: the server owns the recipient address (branded when the owner has a
   // live custom domain), so prefer its full_url. Fall back to baseUrl + the
   // relative path only for an older server that does not send one.
+  // #491: a re-upload by a credential without pages:read gets no address back.
+  const relative = result.url as string | undefined;
   const fullUrl =
     result.full_url ??
-    (result.url.startsWith("http")
-      ? result.url
-      : `${baseUrl.replace(/\/$/, "")}${result.url}`);
+    (relative === undefined
+      ? undefined
+      : relative.startsWith("http")
+        ? relative
+        : `${baseUrl.replace(/\/$/, "")}${relative}`);
   // #383: warnings are always present; an older server only sends the
   // sanitiser's list.
   const warnings = result.warnings ?? result.sanitiser_warnings ?? [];
@@ -821,8 +829,10 @@ export function formatUploadResult(
   }
   const { page_id, mode, version } = plainAll(result);
   return [
-    plain(result.title),
-    `  ${plain(fullUrl)}`,
+    ...(result.title === undefined ? [] : [plain(result.title)]),
+    fullUrl === undefined
+      ? "  Uploaded. Page details need the pages:read permission."
+      : `  ${plain(fullUrl)}`,
     `  ID: ${page_id}`,
     // #383: the effective mode comes from the server, so a page that took the
     // account default (or kept its mode on a re-upload) says which it got.
