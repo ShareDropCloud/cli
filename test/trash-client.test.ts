@@ -28,6 +28,58 @@ const pricing = {
   storageAddons: [{ blockGb: 25, monthly: 5 }],
 };
 
+describe("SharedropApiClient listTrash", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("#501: follows nextCursor until the last reply, keeping the workspace", async () => {
+    const cursor = "1767000000000000_a_/x/y";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ items: [{ id: "a" }], nextCursor: cursor }))
+      .mockResolvedValueOnce(response({ items: [{ id: "b" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await newClient().listTrash("acme team")).toEqual({ items: [{ id: "a" }, { id: "b" }] });
+
+    const queries = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams);
+    expect(queries.map((q) => q.get("workspace_id"))).toEqual(["acme team", "acme team"]);
+    expect(queries.map((q) => q.get("cursor"))).toEqual([null, cursor]);
+  });
+});
+
+describe("SharedropApiClient listTrash, a server that never ends the list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Answers with the cursor for each request; ends the list after 300 so a broken stop still finishes. */
+  function endless(cursorFor: (request: number) => string) {
+    const fetchMock = vi.fn(async () => {
+      const request = fetchMock.mock.calls.length;
+      return response({
+        items: [{ id: String(request) }],
+        ...(request < 300 && { nextCursor: cursorFor(request) }),
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("#502: stops when a cursor comes back a second time", async () => {
+    const same = endless(() => "a");
+    await expect(newClient().listTrash()).rejects.toThrow(/same page of the trash twice/);
+    expect(same).toHaveBeenCalledTimes(2);
+
+    const loop = endless((request) => (request % 2 ? "a" : "b"));
+    await expect(newClient().listTrash()).rejects.toThrow(/same page of the trash twice/);
+    expect(loop).toHaveBeenCalledTimes(3);
+  });
+
+  it("#502: stops after 250 pages", async () => {
+    const fetchMock = endless((request) => "c" + request);
+    await expect(newClient().listTrash()).rejects.toThrow(/more than 250 pages/);
+    expect(fetchMock).toHaveBeenCalledTimes(250);
+  });
+});
+
 describe("SharedropApiClient emptyTrash", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(() => vi.restoreAllMocks());

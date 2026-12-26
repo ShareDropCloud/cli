@@ -142,6 +142,14 @@ describe("every printer, given hostile text (#487)", () => {
     id: H, url: H, audience: "people", emails: [H, H], email_warning: warning, summary: H,
     status: H, view_count: H, max_views: H, expires_at: H,
   };
+  const personalLink = {
+    id: H, label: H, note: H, reference: H, url: H, status: H, expires_at: H, open_count: H,
+    last_opened_at: H,
+  };
+  const open = {
+    opened_at: H, link: { label: H }, visitor: { number: H, visits: H }, viewer: { name: H, email: H },
+    country: H, city: H, device: H, browser: H, referrer_host: H,
+  };
   const me = {
     username: H, email: H, tier: H, pages_used: H, pages_limit: H, storage_used: H,
     entitlements: { reservations: { enabled: true, maxReservations: H, remaining: H } },
@@ -207,6 +215,21 @@ describe("every printer, given hostile text (#487)", () => {
         ),
     ],
     formatLinkRevoked: [(o) => format.formatLinkRevoked(H, o)],
+    formatPersonalLinkCreated: [
+      (o) => format.formatPersonalLinkCreated(as(personalLink), o),
+      (o) => format.formatPersonalLinkCreated(as({ ...personalLink, created: false }), o),
+    ],
+    formatPersonalLinksCreated: [
+      (o) => format.formatPersonalLinksCreated(as([{ ...personalLink, created: false }]), o),
+    ],
+    formatPersonalLinkList: [
+      (o) => format.formatPersonalLinkList(as({ links: [personalLink], next_cursor: H }), o),
+    ],
+    formatPersonalLinkUpdated: [(o) => format.formatPersonalLinkUpdated(as(personalLink), o)],
+    formatPersonalLinkRevoked: [(o) => format.formatPersonalLinkRevoked(H, o)],
+    formatPageOpens: [
+      (o) => format.formatPageOpens(as({ opens: [open, { ...open, viewer: null }], next_cursor: H }), o),
+    ],
     formatWhoami: [
       (o) => format.formatWhoami(as(me), H, o, defaultWorkspace),
       (o) => format.formatWhoami(as({ ...me, scope: "workspace", workspace }), H, o),

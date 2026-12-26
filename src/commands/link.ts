@@ -18,7 +18,7 @@ interface GlobalOpts {
   token?: string;
 }
 
-async function connect(globalOpts: GlobalOpts): Promise<SharedropApiClient> {
+export async function connect(globalOpts: GlobalOpts): Promise<SharedropApiClient> {
   const auth = await resolveAuth(globalOpts.token, globalOpts.url);
   requireAuth(auth);
   const baseUrl = resolveBaseUrl(globalOpts.url);
@@ -44,13 +44,13 @@ export function parseEmailList(values: string[] | string | undefined): string[] 
 const UNIT_SECONDS: Record<string, number> = { m: 60, h: 3600, d: 86400 };
 
 /** Parse a duration like `30m`, `12h` or `7d` (or bare seconds) into seconds. */
-export function parseDuration(value: string): number {
+export function parseDuration(value: string, flag = "--expires-in"): number {
   const match = value.trim().toLowerCase().match(/^(\d+)\s*([mhd]?)$/);
   const n = match ? Number(match[1]) : NaN;
   if (!match || !Number.isSafeInteger(n) || n <= 0) {
     throw new SharedropApiError(
       "VALIDATION_ERROR",
-      `Invalid --expires-in "${value}". Use a number with m, h or d, for example 30m, 12h or 7d.`,
+      `Invalid ${flag} "${value}". Use a number with m, h or d, for example 30m, 12h or 7d.`,
       400,
     );
   }

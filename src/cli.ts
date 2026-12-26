@@ -37,6 +37,13 @@ import {
   linkPeopleCommand,
   linkRevokeCommand,
 } from "./commands/link.js";
+import {
+  personalLinkCreateCommand,
+  personalLinkListCommand,
+  personalLinkOpensCommand,
+  personalLinkRevokeCommand,
+  personalLinkUpdateCommand,
+} from "./commands/personal-link.js";
 import { printUpgradeNotice } from "./output/upgrade-notice.js";
 
 const program = new Command()
@@ -346,6 +353,53 @@ link
   .description("Revoke a disappearing link now (the page itself is unchanged)")
   .option("--json", "Force JSON output")
   .action((id, linkId, opts) => linkRevokeCommand(id, linkId, opts, program.opts()));
+
+// #502, personal links: one link per person, so the owner can see whose link
+// was opened. Opening one needs no sign-in, and the page itself never changes.
+const personalLink = program
+  .command("personal-link")
+  .description("Manage personal links, one per person, and see who opened a page (Pro plan or higher)");
+personalLink
+  .command("create <page>")
+  .description("Create a personal link for one person, or up to 100 with --from")
+  .option("--label <label>", "Who the link is for; only you see it")
+  .option("--note <note>", "A private note")
+  .option("--reference <id>", "Your own id for the person; one live link per reference")
+  .option("--expires <duration>", "Stop working after this long, e.g. 12h or 30d (default: never)")
+  .option("--from <file>", "Create many: one label per line, or a JSON array ('-' for stdin). CSV is not parsed: each line is one label")
+  .option("--json", "Force JSON output")
+  .action((page, opts) => personalLinkCreateCommand(page, opts, program.opts()));
+personalLink
+  .command("list <page>")
+  .description("List a page's personal links with how often each was opened")
+  .option("--status <status>", "Only active, expired or revoked links")
+  .option("--reference <id>", "Only the links with this reference")
+  .option("--limit <n>", "Number of links (default 50, at most 200)")
+  .option("--cursor <cursor>", "Pagination cursor")
+  .option("--json", "Force JSON output")
+  .action((page, opts) => personalLinkListCommand(page, opts, program.opts()));
+personalLink
+  .command("update <page> <link-id>")
+  .description("Rename a personal link, or change its note, reference or expiry (the address stays)")
+  .option("--label <label>", "New label")
+  .option("--note <note>", "New note ('' clears it)")
+  .option("--reference <id>", "New reference ('' clears it)")
+  .option("--expires <duration>", "New expiry counted from now, e.g. 30d, or 'never'")
+  .option("--json", "Force JSON output")
+  .action((page, linkId, opts) => personalLinkUpdateCommand(page, linkId, opts, program.opts()));
+personalLink
+  .command("revoke <page> <link-id>")
+  .description("Stop a personal link now (the page itself is unchanged)")
+  .option("--json", "Force JSON output")
+  .action((page, linkId, opts) => personalLinkRevokeCommand(page, linkId, opts, program.opts()));
+personalLink
+  .command("opens <page>")
+  .description("List who opened a page, or one personal link with --link")
+  .option("--link <link-id>", "Only the opens of this personal link")
+  .option("--limit <n>", "Number of opens (default 50, at most 200)")
+  .option("--cursor <cursor>", "Pagination cursor")
+  .option("--json", "Force JSON output")
+  .action((page, opts) => personalLinkOpensCommand(page, opts, program.opts()));
 
 program
   .command("about")

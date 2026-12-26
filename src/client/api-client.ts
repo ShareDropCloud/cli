@@ -6,6 +6,7 @@ import type {
   Reservation, CreateReservationBody,
   TrashEmptyResult,
   EphemeralLink, CreateEphemeralLinkBody, EphemeralLinkPeopleResult,
+  PersonalLink, CreatePersonalLinkBody, UpdatePersonalLinkBody, PersonalLinkOpen,
   Workspace,
   SharedPage,
 } from "./types.js";
@@ -36,6 +37,9 @@ const BILLING_CODES = new Set([
 // fresh 60s connect-inclusive deadline; byte-streaming fetches intentionally do
 // not use this helper.
 const JSON_REQUEST_TIMEOUT_MS = 60_000;
+
+/** #502: far beyond any real trash, so a faulty server cannot keep `trash list` asking. */
+const MAX_TRASH_PAGES = 250;
 
 function jsonRequestSignal(signal?: AbortSignal | null): AbortSignal {
   return signal ?? AbortSignal.timeout(JSON_REQUEST_TIMEOUT_MS);
@@ -435,7 +439,7 @@ export interface OwnerNode {
   updatedAt?: string;
 }
 
-/** A trashed row from GET /api/trash ({ items }). */
+/** A trashed row from GET /api/trash ({ items, nextCursor? }). */
 export interface TrashItem {
   id: string;
   title: string;
@@ -445,6 +449,16 @@ export interface TrashItem {
   deletedAt: string | null;
   kind: string;
   fileSize: number;
+}
+
+/** `?a=1&b=2` from the values that are set, or an empty string. */
+function queryString(params: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) qs.set(key, value);
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : "";
 }
 
 export class SharedropApiClient {
@@ -815,6 +829,76 @@ export class SharedropApiClient {
     return this.request<{ revoked: boolean; link_id: string }>(
       `/api/v1/pages/${pageId}/ephemeral-links/${linkId}`,
       { method: "DELETE" },
+    );
+  }
+
+  // ─── #502 personal links (enveloped v1 routes) ────────────────────────
+
+  async createPersonalLink(pageId: string, body: CreatePersonalLinkBody): Promise<PersonalLink> {
+    return this.request<PersonalLink>(`/api/v1/pages/${pageId}/personal-links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** All or nothing: either every link is made or none is. */
+  async createPersonalLinks(
+    pageId: string,
+    links: CreatePersonalLinkBody[],
+  ): Promise<{ links: PersonalLink[] }> {
+    return this.request<{ links: PersonalLink[] }>(
+      `/api/v1/pages/${pageId}/personal-links/bulk`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ links }),
+      },
+    );
+  }
+
+  async listPersonalLinks(
+    pageId: string,
+    params: { limit?: string; cursor?: string; status?: string; reference?: string },
+  ): Promise<{ links: PersonalLink[]; next_cursor: string | null }> {
+    return this.request<{ links: PersonalLink[]; next_cursor: string | null }>(
+      `/api/v1/pages/${pageId}/personal-links${queryString(params)}`,
+    );
+  }
+
+  async updatePersonalLink(
+    pageId: string,
+    linkId: string,
+    change: UpdatePersonalLinkBody,
+  ): Promise<PersonalLink> {
+    return this.request<PersonalLink>(
+      `/api/v1/pages/${pageId}/personal-links/${encodeURIComponent(linkId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(change),
+      },
+    );
+  }
+
+  async revokePersonalLink(
+    pageId: string,
+    linkId: string,
+  ): Promise<{ revoked: boolean; link_id: string }> {
+    return this.request<{ revoked: boolean; link_id: string }>(
+      `/api/v1/pages/${pageId}/personal-links/${encodeURIComponent(linkId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** Every confirmed open of the page, or of one personal link. */
+  async listPageOpens(
+    pageId: string,
+    { link, ...params }: { link?: string; limit?: string; cursor?: string },
+  ): Promise<{ opens: PersonalLinkOpen[]; next_cursor: string | null }> {
+    const path = link ? `personal-links/${encodeURIComponent(link)}/opens` : "opens";
+    return this.request<{ opens: PersonalLinkOpen[]; next_cursor: string | null }>(
+      `/api/v1/pages/${pageId}/${path}${queryString(params)}`,
     );
   }
 
@@ -1441,10 +1525,38 @@ export class SharedropApiClient {
     );
   }
 
-  /** #408: a workspace (id or address) lists that workspace's trash. */
+  /**
+   * #408: a workspace (id or address) lists that workspace's trash. #501: the
+   * server sends at most 2,000 items a reply, so follow nextCursor to the end.
+   */
   async listTrash(workspace?: string): Promise<{ items: TrashItem[] }> {
-    const qs = workspace ? `?workspace_id=${encodeURIComponent(workspace)}` : "";
-    return this.folderFetch(`/api/trash${qs}`, "GET", undefined, "TRASH_FETCH_FAILED");
+    const items: TrashItem[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    for (let requests = 0; requests < MAX_TRASH_PAGES; requests++) {
+      const page: { items: TrashItem[]; nextCursor?: string } = await this.folderFetch(
+        `/api/trash${queryString({ workspace_id: workspace, cursor })}`,
+        "GET",
+        undefined,
+        "TRASH_FETCH_FAILED",
+      );
+      items.push(...page.items);
+      cursor = page.nextCursor;
+      if (!cursor) return { items };
+      if (seen.has(cursor)) {
+        throw new SharedropApiError(
+          "TRASH_FETCH_FAILED",
+          "The server sent the same page of the trash twice, so the list was stopped. Try again later.",
+          502,
+        );
+      }
+      seen.add(cursor);
+    }
+    throw new SharedropApiError(
+      "TRASH_FETCH_FAILED",
+      `The trash has more than ${MAX_TRASH_PAGES} pages, so the list was stopped.`,
+      502,
+    );
   }
 
   async emptyTrash(workspace?: string): Promise<TrashEmptyResult> {

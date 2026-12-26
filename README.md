@@ -140,7 +140,7 @@ limit is your tier's file-size cap (Free 10 MB, Pro and Team 100 MB). HTML and o
 files (Markdown, code, plain text, JSON, JSONL, MHTML, skills, Word docs, spreadsheets) and SVG
 images are capped at 10 MB on every plan (upload larger content as a zip with `sharedrop archive` on Pro
 or Team), and a folder bundle is capped at your tier's file-size cap
-across all its files together.
+across all its files together. An HTML file can hold at most 2,000 inline images, and an MHTML file at most 2,000 saved images and fonts. A folder's `index.html` or a skill file that makes a page over 10 MB once it is processed is refused. A line of code longer than 100,000 characters is shown without syntax colours.
 
 **Interactive HTML must be self-contained.** Interactive pages run JavaScript in a
 local-only sandbox; if the page references anything external (CDN scripts, web fonts,
@@ -333,6 +333,26 @@ sharing. With `--people`, only those email addresses can open it, after signing 
 get access through the link only. Sharedrop emails them the link and its limits (also
 when you add people later); add `--no-email` to send it yourself.
 
+### personal-link (Pro)
+
+```bash
+sharedrop personal-link create 4knxz9 --label "Dana at Acme"       # one link for one person
+sharedrop personal-link create 4knxz9 --from people.txt --expires 30d   # one label per line, up to 100
+sharedrop personal-link list 4knxz9
+sharedrop personal-link opens 4knxz9                               # or --link <link-id> for one link
+sharedrop personal-link update 4knxz9 <link-id> --label "Dana Reed"
+sharedrop personal-link revoke 4knxz9 <link-id>
+```
+
+Give each person their own link and see whose link was opened. A personal link opens the page
+without a sign-in, whatever the page's visibility, and never changes the page itself. The person
+does not see the label. Anyone they forward it to can open it too, and that shows as an open of
+the same link.
+
+`--from` also takes a JSON array of `{ "label", "note", "reference", "expires_in_seconds" }`, and
+`-` reads stdin. CSV is not parsed: each line is one label. Either every link is made or none is. A `--reference` that already has a live link
+returns that link instead of making a second one.
+
 ### archive (Pro)
 
 Store a large file as a private, download-only archive. Archives are not rendered in the
@@ -373,7 +393,7 @@ sharedrop folder rename <folder-id> "Q3 reports"
 sharedrop folder move <folder-id> --parent <folder-id>   # or --root for the top level
 sharedrop folder delete <folder-id>         # add --force if the folder is not empty
 sharedrop folder restore <id>               # bring a folder or page back from trash
-sharedrop trash list                        # what is in trash (--workspace for a workspace's)
+sharedrop trash list                        # everything in trash (--workspace for a workspace's)
 sharedrop trash empty                       # permanently delete everything in trash (--workspace: your items in a workspace's, all of it for an owner)
 
 sharedrop upload report.html --folder reports/2026/q3   # upload straight into a folder

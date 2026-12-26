@@ -10,6 +10,8 @@ import type {
   TrashEmptyResult,
   EphemeralLink,
   EphemeralLinkPeopleResult,
+  PersonalLink,
+  PersonalLinkOpen,
   Workspace,
   SharedPage,
 } from "../client/types.js";
@@ -625,6 +627,128 @@ export function formatLinkRevoked(linkId: string, opts: FormatOptions): string {
     return toJson({ data: { revoked: true, link_id: linkId } });
   }
   return chalk.green(`Revoked disappearing link ${plain(linkId)}. The page itself is unchanged.`);
+}
+
+// ─── #502 personal links ─────────────────────────────────────────────────
+
+function personalLinkLines(link: PersonalLink): string[] {
+  return [
+    `  ${chalk.cyan(link.url ?? "hidden")}`,
+    `  Label: ${link.label}`,
+    ...(link.reference ? [`  Reference: ${link.reference}`] : []),
+    ...(link.note ? [`  Note: ${link.note}`] : []),
+    `  Expires: ${link.expires_at ? new Date(link.expires_at).toLocaleString() : "never"}`,
+    chalk.dim(`  ID: ${link.id}`),
+  ];
+}
+
+function moreRows(nextCursor: string | null): string {
+  return nextCursor ? "\n" + chalk.dim(`More available. Use --cursor ${plain(nextCursor)}`) : "";
+}
+
+export function formatPersonalLinkCreated(created: PersonalLink, opts: FormatOptions): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: created });
+  }
+  const link = plainAll(created);
+  return [
+    link.created === false
+      ? chalk.yellow("This reference already has a live link, so no new one was made")
+      : chalk.green("Personal link created"),
+    ...personalLinkLines(link),
+    chalk.dim("  Anyone holding this link can open the page. Its own visibility and sharing are unchanged."),
+  ].join("\n");
+}
+
+export function formatPersonalLinksCreated(links: PersonalLink[], opts: FormatOptions): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: { links } });
+  }
+  const table = new Table({ head: ["Label", "URL", "ID"], style: { head: ["cyan"] } });
+  for (const link of plainAll(links)) {
+    table.push([link.label, chalk.cyan(link.url ?? "hidden"), link.id]);
+  }
+  const existing = links.filter((link) => link.created === false).length;
+  return [
+    chalk.green(`${links.length} personal ${links.length === 1 ? "link" : "links"} ready`),
+    table.toString(),
+    ...(existing > 0
+      ? [chalk.yellow(`${existing} of them already existed, because the reference has a live link.`)]
+      : []),
+  ].join("\n");
+}
+
+export function formatPersonalLinkList(
+  page: { links: PersonalLink[]; next_cursor: string | null },
+  opts: FormatOptions,
+): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: page });
+  }
+  if (page.links.length === 0) {
+    return chalk.dim("No personal links found.");
+  }
+  const table = new Table({
+    head: ["ID", "Label", "Reference", "Status", "Opens", "Last opened", "Expires", "URL"],
+    style: { head: ["cyan"] },
+  });
+  for (const link of plainAll(page.links)) {
+    table.push([
+      link.id,
+      link.label,
+      link.reference ?? "",
+      link.status,
+      String(link.open_count),
+      link.last_opened_at ? new Date(link.last_opened_at).toLocaleString() : "",
+      link.expires_at ? new Date(link.expires_at).toLocaleString() : "never",
+      link.status === "active" ? chalk.cyan(link.url ?? "hidden") : chalk.dim(link.url ?? "hidden"),
+    ]);
+  }
+  return table.toString() + moreRows(page.next_cursor);
+}
+
+export function formatPersonalLinkUpdated(updated: PersonalLink, opts: FormatOptions): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: updated });
+  }
+  return [chalk.green("Personal link updated"), ...personalLinkLines(plainAll(updated))].join("\n");
+}
+
+export function formatPersonalLinkRevoked(linkId: string, opts: FormatOptions): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: { revoked: true, link_id: linkId } });
+  }
+  return chalk.green(`Revoked personal link ${plain(linkId)}. The page itself is unchanged.`);
+}
+
+export function formatPageOpens(
+  page: { opens: PersonalLinkOpen[]; next_cursor: string | null },
+  opts: FormatOptions,
+): string {
+  if (shouldOutputJson(opts)) {
+    return toJson({ data: page });
+  }
+  if (page.opens.length === 0) {
+    return chalk.dim("No opens yet.");
+  }
+  const table = new Table({
+    head: ["Opened", "Link", "Who", "Place", "Device", "Came from"],
+    style: { head: ["cyan"] },
+  });
+  for (const open of plainAll(page.opens)) {
+    const who = open.viewer
+      ? [open.viewer.name, open.viewer.email]
+      : [open.visitor && `Visitor ${open.visitor.number} (visits: ${open.visitor.visits})`];
+    table.push([
+      new Date(open.opened_at).toLocaleString(),
+      open.link?.label ?? "",
+      who.filter(Boolean).join("\n") || "Unknown",
+      [open.city, open.country].filter(Boolean).join(", "),
+      [open.device, open.browser].filter(Boolean).join(", "),
+      open.referrer_host ?? "",
+    ]);
+  }
+  return table.toString() + moreRows(page.next_cursor);
 }
 
 export function formatWhoami(

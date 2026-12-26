@@ -292,6 +292,55 @@ export interface CreateEphemeralLinkBody {
   present_only?: boolean;
 }
 
+// ─── #502 personal links ─────────────────────────────────────────────────
+// One link per person. It opens the page without a sign-in and never changes
+// the page's visibility or share list.
+export interface PersonalLink {
+  id: string;
+  label: string;
+  note: string | null;
+  reference: string | null;
+  /** Left out for a caller without the share permission. */
+  url?: string | null;
+  status: "active" | "expired" | "revoked";
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  open_count: number;
+  first_opened_at: string | null;
+  last_opened_at: string | null;
+  /** Only on create: false when a live link already had the reference. */
+  created?: boolean;
+}
+
+export interface CreatePersonalLinkBody {
+  label: string;
+  note?: string;
+  reference?: string;
+  expires_in_seconds?: number;
+}
+
+export interface UpdatePersonalLinkBody {
+  label?: string;
+  note?: string | null;
+  reference?: string | null;
+  expires_at?: string | null;
+}
+
+export interface PersonalLinkOpen {
+  id: string;
+  opened_at: string;
+  link: { id: string; label: string; reference: string | null } | null;
+  /** null when the viewer is named. */
+  visitor: { number: number; visits: number } | null;
+  viewer: { name: string; email: string | null } | null;
+  country: string | null;
+  city: string | null;
+  device: string | null;
+  browser: string | null;
+  referrer_host: string | null;
+}
+
 export interface EphemeralLinkPeopleResult {
   id: string;
   audience: EphemeralLinkAudience;
